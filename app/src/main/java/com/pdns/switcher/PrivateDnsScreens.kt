@@ -3,8 +3,11 @@ package com.pdns.switcher
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
@@ -31,6 +34,7 @@ fun PrivateDnsScreen(
 ) {
     ToolScaffold(
         title = "Private DNS",
+        tool = Tool.PrivateDns,
         onBack = onBack,
         actions = {
             IconButton(onClick = onOpenSettings) {
@@ -43,7 +47,7 @@ fun PrivateDnsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(pad).fillMaxSize(),
         ) {
-            if (!hasPermission) item { SecureGrantCard() }
+            if (!hasPermission) item { SecureGrantCard(startExpanded = true) }
             item {
                 val detail = when (state.mode) {
                     PrivateDns.MODE_OFF -> "Private DNS is turned off"
@@ -90,6 +94,7 @@ fun DnsProvidersScreen(
     onBack: () -> Unit,
     onSave: (old: DnsEntry?, new: DnsEntry) -> Unit,
     onDelete: (DnsEntry) -> Unit,
+    onMove: (from: Int, to: Int) -> Unit,
 ) {
     var dialogOpen by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<DnsEntry?>(null) }
@@ -97,6 +102,7 @@ fun DnsProvidersScreen(
 
     ToolScaffold(
         title = "DNS providers",
+        tool = Tool.PrivateDns,
         onBack = onBack,
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -111,8 +117,8 @@ fun DnsProvidersScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(pad).fillMaxSize(),
         ) {
-            items(entries, key = { it.id }) { e ->
-                Card(Modifier.fillMaxWidth()) {
+            itemsIndexed(entries, key = { _, e -> e.id }) { index, e ->
+                Card(Modifier.fillMaxWidth().animateItem()) {
                     Row(
                         Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -124,6 +130,12 @@ fun DnsProvidersScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        }
+                        IconButton(enabled = index > 0, onClick = { onMove(index, index - 1) }) {
+                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move ${e.label} up")
+                        }
+                        IconButton(enabled = index < entries.lastIndex, onClick = { onMove(index, index + 1) }) {
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move ${e.label} down")
                         }
                         IconButton(onClick = { editTarget = e; dialogOpen = true }) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit")

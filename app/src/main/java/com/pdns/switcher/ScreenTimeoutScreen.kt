@@ -37,6 +37,7 @@ fun ScreenTimeoutScreen(
 
     ToolScaffold(
         title = "Screen timeout",
+        tool = Tool.ScreenTimeout,
         onBack = onBack,
         floatingActionButton = {
             ExtendedFloatingActionButton(

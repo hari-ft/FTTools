@@ -1,8 +1,8 @@
 # FTTools
 
-An Android toolbox for changing system settings quickly. Each tool turns a setting that's buried several screens deep in Android Settings into one tap.
+A set of quick Android utilities in one app. Some tools turn a setting that's buried several screens deep in Android Settings into one tap; others handle everyday jobs such as cutting a video into status-sized pieces.
 
-Requires Android 9 (API 28) or newer.
+Requires Android 10 (API 29) or newer. FTTools doesn't use the internet.
 
 ## Tools
 
@@ -10,6 +10,9 @@ Requires Android 9 (API 28) or newer.
 |---|---|
 | [Private DNS](docs/private-dns.md) | Switch between saved Private DNS providers, or turn Private DNS off, with one slider per provider |
 | [Screen timeout](docs/screen-timeout.md) | Set how long the screen stays on before it turns off and locks |
+| [QR scanner](docs/qr-scanner.md) | Scan QR codes and barcodes with safe actions for links, UPI, Wi-Fi and contacts, keep a history and create QR codes |
+| [Status saver](docs/status-saver.md) | Save photos and videos from WhatsApp statuses you've viewed, repost them or split long videos |
+| [Video splitter](docs/video-splitter.md) | Cut a video into pieces short enough for WhatsApp status or Instagram stories, in original quality |
 
 Open a tool from the FTTools home screen. Each tool's page above covers how to use it and what it changes.
 
@@ -19,7 +22,7 @@ Tools that change protected settings share the [one-time permission grant](#3-gr
 
 ### 1. Build
 
-Requires JDK 17+ and the Android SDK (compileSdk 36).
+Requires JDK 17+ and the Android SDK (compileSdk 37). The build uses Gradle 9.9, AGP 9.5 and Kotlin 2.3; release builds are shrunk with R8.
 
 ```sh
 ./gradlew assembleDebug assembleRelease
@@ -138,7 +141,12 @@ app/src/main/java/com/pdns/switcher/
 ├── DnsStore.kt              Private DNS: saved provider list and defaults
 ├── PrivateDnsScreens.kt     Private DNS: tool screen, provider management, edit dialog
 ├── ScreenTimeout.kt         Screen timeout: reads/writes the setting, saved custom values
-└── ScreenTimeoutScreen.kt   Screen timeout: tool screen, custom value dialog
+├── ScreenTimeoutScreen.kt   Screen timeout: tool screen, custom value dialog
+├── StatusSaver.kt           Status saver: folder access, listing, thumbnails, saving, sharing
+├── StatusSaverScreen.kt     Status saver: tool screen, grid, selection, preview
+├── VideoSplitter.kt         Video splitter: reads the video, plans the pieces, cuts or re-encodes, saves to the gallery
+├── VideoSplitterScreen.kt   Video splitter: tool screen, piece length, progress and sharing
+└── qr/                      QR scanner, copied from the FTQR project (see docs/qr-scanner.md)
 docs/                        One help page per tool
 ```
 
@@ -146,6 +154,6 @@ docs/                        One help page per tool
 
 A new tool usually needs:
 
-1. A settings helper like `PrivateDns.kt` that reads and writes the setting through `Settings.Global`, `Settings.Secure` or `Settings.System`. Protected settings are covered by the existing `WRITE_SECURE_SETTINGS` grant; `Settings.System` values can instead use the in-app "Modify system settings" permission (see `Grants.kt`).
+1. A helper that does the work, like `VideoSplitter.kt`, or for a settings tool, a helper like `PrivateDns.kt` that reads and writes the setting through `Settings.Global`, `Settings.Secure` or `Settings.System`. Protected settings are covered by the existing `WRITE_SECURE_SETTINGS` grant; `Settings.System` values can instead use the in-app "Modify system settings" permission (see `Grants.kt`).
 2. A screen file, a `Screen` entry and a home screen card in `MainActivity.kt`.
 3. A help page in `docs/`, linked from the [Tools](#tools) table above.
