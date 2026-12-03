@@ -9,9 +9,16 @@ Requires Android 10 (API 29) or newer. FTTools doesn't use the internet.
 | Tool | What it does |
 |---|---|
 | [Private DNS](docs/private-dns.md) | Switch between saved Private DNS providers, or turn Private DNS off, with one slider per provider |
-| [Screen timeout](docs/screen-timeout.md) | Set how long the screen stays on before it turns off and locks |
+| [Screen timeout](docs/screen-timeout.md) | Set how long the screen stays on before it turns off and locks, and [keep it awake](docs/keep-awake.md) for 30 min to no limit from a Quick Settings tile |
 | [QR scanner](docs/qr-scanner.md) | Scan QR codes and barcodes with safe actions for links, UPI, Wi-Fi and contacts, keep a history and create QR codes |
 | [Status saver](docs/status-saver.md) | Save photos and videos from WhatsApp statuses you've viewed, repost them or split long videos |
+| [Screen time](docs/screen-time.md) | Track app usage, opens and time of day, with reports and months of history kept on the phone |
+| [Notification history](docs/notification-history.md) | Keep every notification, including full WhatsApp messages and ones deleted for everyone |
+| [WhatsApp Chat](docs/whatsapp-chat.md) | Open a WhatsApp chat with any number without saving it, with a history that shows contact names and can save numbers |
+| [App manager](docs/app-manager.md) | List apps with version, install date, source, storage and debug builds; open, uninstall or jump to their settings |
+| [Battery health](docs/battery-health.md) | Battery health, temperature, charging current, cycles and estimated capacity |
+| [Image resize](docs/image-resize.md) | Resize photos by size, resolution or file size, and remove location and camera details |
+| [Images to PDF](docs/images-to-pdf.md) | Combine photos into a PDF |
 | [Video splitter](docs/video-splitter.md) | Cut a video into pieces short enough for WhatsApp status or Instagram stories, in original quality |
 
 Open a tool from the FTTools home screen. Each tool's page above covers how to use it and what it changes.
@@ -142,11 +149,20 @@ app/src/main/java/com/pdns/switcher/
 ├── PrivateDnsScreens.kt     Private DNS: tool screen, provider management, edit dialog
 ├── ScreenTimeout.kt         Screen timeout: reads/writes the setting, saved custom values
 ├── ScreenTimeoutScreen.kt   Screen timeout: tool screen, custom value dialog
+├── FtToolsApp.kt            App start: schedules the screen time background jobs
 ├── StatusSaver.kt           Status saver: folder access, listing, thumbnails, saving, sharing
 ├── StatusSaverScreen.kt     Status saver: tool screen, grid, selection, preview
 ├── VideoSplitter.kt         Video splitter: reads the video, plans the pieces, cuts or re-encodes, saves to the gallery
 ├── VideoSplitterScreen.kt   Video splitter: tool screen, piece length, progress and sharing
-└── qr/                      QR scanner, copied from the FTQR project (see docs/qr-scanner.md)
+├── KeepAwake.kt             Keep awake (in Screen timeout): durations, restore alarm, Quick Settings tile
+├── WhatsAppChat.kt          WhatsApp Chat: number handling, opening WhatsApp, history, contacts
+├── apps/                    App manager
+├── battery/                 Battery health
+├── images/                  Image resize and privacy clean
+├── notifications/           Notification history: listener service, database, screens
+├── pdf/                     Images to PDF
+├── qr/                      QR scanner, copied from the FTQR project (see docs/qr-scanner.md)
+└── screentime/              Screen time, copied from the FT-Tracker project (see docs/screen-time.md)
 docs/                        One help page per tool
 ```
 

@@ -12,12 +12,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.SaveAlt
@@ -44,6 +51,13 @@ enum class Tool(val title: String, val icon: ImageVector, val accent: ToolAccent
     QrScanner("QR scanner", Icons.Rounded.QrCodeScanner, ToolAccent.Qr),
     StatusSaver("Status saver", Icons.Rounded.SaveAlt, ToolAccent.Status),
     VideoSplitter("Video splitter", Icons.Rounded.ContentCut, ToolAccent.Splitter),
+    ScreenTime("Screen time", Icons.Rounded.Insights, ToolAccent.ScreenTime),
+    NotificationHistory("Notification history", Icons.Rounded.NotificationsActive, ToolAccent.Notifications),
+    WhatsAppChat("WhatsApp Chat", Icons.AutoMirrored.Rounded.Chat, ToolAccent.Chat),
+    AppManager("App manager", Icons.Rounded.Apps, ToolAccent.AppManager),
+    BatteryHealth("Battery health", Icons.Rounded.BatteryChargingFull, ToolAccent.Battery),
+    ImageClean("Image resize", Icons.Rounded.PhotoSizeSelectLarge, ToolAccent.ImageClean),
+    ImagesToPdf("Images to PDF", Icons.Rounded.PictureAsPdf, ToolAccent.Pdf),
 }
 
 @Composable

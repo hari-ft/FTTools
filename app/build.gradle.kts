@@ -12,7 +12,7 @@ val releaseKeyProps = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
-val appVersion = "1.3.7"
+val appVersion = "1.4.2"
 val appVersionCode = appVersion.split('.').map(String::toInt).let { (major, minor, patch) ->
     require(major in 1..99 && minor in 1..9 && patch in 1..9) { "Version must be x.y.z with major 1-99, minor 1-9, patch 1-9" }
     major * 100 + minor * 10 + patch
@@ -89,6 +89,7 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.5")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
 
     implementation("androidx.media3:media3-transformer:1.8.0")
     implementation("androidx.media3:media3-common:1.8.0")

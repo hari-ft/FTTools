@@ -23,6 +23,8 @@ fun ScreenTimeoutScreen(
     baseOptions: List<TimeoutOption>,
     customMs: List<Int>,
     canWrite: Boolean,
+    resumeTick: Int,
+    onKeepAwakeChanged: () -> Unit,
     onSelect: (Int) -> Unit,
     onAddCustom: (Int) -> Unit,
     onDeleteCustom: (Int) -> Unit,
@@ -53,6 +55,7 @@ fun ScreenTimeoutScreen(
             modifier = Modifier.padding(pad).fillMaxSize(),
         ) {
             if (!canWrite) item { SystemSettingsAccessCard() }
+            item { KeepAwakeCard(resumeTick = resumeTick, canWrite = canWrite, onChanged = onKeepAwakeChanged) }
             item {
                 StatusCard(
                     "Current: ${currentLabel ?: "Unknown"}",

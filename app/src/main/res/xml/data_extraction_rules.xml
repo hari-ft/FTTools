@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="logs/" />
+        <exclude domain="sharedpref" path="background_health.xml" />
+        <exclude domain="database" path="notifications.db" />
+        <exclude domain="database" path="notifications.db-wal" />
+        <exclude domain="database" path="notifications.db-shm" />
+        <exclude domain="sharedpref" path="notification_history.xml" />
+        <exclude domain="file" path="notification_media/" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="logs/" />
+        <exclude domain="sharedpref" path="background_health.xml" />
+        <exclude domain="database" path="notifications.db" />
+        <exclude domain="database" path="notifications.db-wal" />
+        <exclude domain="database" path="notifications.db-shm" />
+        <exclude domain="sharedpref" path="notification_history.xml" />
+        <exclude domain="file" path="notification_media/" />
+    </device-transfer>
+</data-extraction-rules>

@@ -13,11 +13,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.pdns.switcher.apps.AppManagerScreen
+import com.pdns.switcher.battery.BatteryHealthScreen
+import com.pdns.switcher.images.ImageResizeScreen
+import com.pdns.switcher.notifications.NotificationHistoryScreen
+import com.pdns.switcher.pdf.ImagesToPdfScreen
 import com.pdns.switcher.qr.QrTool
+import com.pdns.switcher.screentime.ScreenTimeTool
 
 class MainActivity : ComponentActivity() {
     private var resumeTick by mutableIntStateOf(0)
     private var sharedVideo by mutableStateOf<Uri?>(null)
+    private var sharedImages by mutableStateOf<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,9 +32,15 @@ class MainActivity : ComponentActivity() {
         val dnsStore = DnsStore(this)
         val timeoutStore = TimeoutStore(this)
         sharedVideo = sharedVideoOf(intent)
+        sharedImages = sharedImagesOf(intent)
         setContent {
             FtTheme {
-                App(dnsStore, timeoutStore, resumeTick, sharedVideo, onSharedVideoUsed = { sharedVideo = null })
+                App(
+                    dnsStore, timeoutStore, resumeTick, sharedVideo,
+                    onSharedVideoUsed = { sharedVideo = null },
+                    sharedImages = sharedImages,
+                    onSharedImagesUsed = { sharedImages = emptyList() },
+                )
             }
         }
     }
@@ -41,6 +54,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         sharedVideoOf(intent)?.let { sharedVideo = it }
+        sharedImagesOf(intent).takeIf { it.isNotEmpty() }?.let { sharedImages = it }
+    }
+
+    private fun sharedImagesOf(intent: Intent?): List<Uri> {
+        if (intent?.type?.startsWith("image/") != true) return emptyList()
+        return when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterNotNull()
+            else -> emptyList()
+        }
     }
 
     private fun sharedVideoOf(intent: Intent?): Uri? =
@@ -48,7 +71,9 @@ class MainActivity : ComponentActivity() {
             ?.let { androidx.core.content.IntentCompat.getParcelableExtra(it, Intent.EXTRA_STREAM, Uri::class.java) }
 }
 
-private enum class Screen { Home, PrivateDns, DnsProviders, ScreenTimeout, VideoSplitter, Qr, StatusSaver }
+private enum class Screen { Home, PrivateDns, DnsProviders, ScreenTimeout, VideoSplitter, Qr, StatusSaver, ScreenTime,
+    NotificationHistory, WhatsAppChat, AppManager, BatteryHealth, ImageClean, ImagesToPdf,
+}
 
 @Composable
 private fun App(
@@ -57,6 +82,8 @@ private fun App(
     resumeTick: Int,
     sharedVideo: Uri?,
     onSharedVideoUsed: () -> Unit,
+    sharedImages: List<Uri>,
+    onSharedImagesUsed: () -> Unit,
 ) {
     val ctx = LocalContext.current
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
@@ -76,8 +103,19 @@ private fun App(
         canWriteSystem = Grants.canWriteSystemSettings(ctx)
     }
     LaunchedEffect(resumeTick) { refresh() }
+    DisposableEffect(Unit) {
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                refresh()
+            }
+        }
+        val resolver = ctx.contentResolver
+        resolver.registerContentObserver(android.provider.Settings.System.getUriFor(android.provider.Settings.System.SCREEN_OFF_TIMEOUT), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
     var splitVideo by remember { mutableStateOf<Uri?>(null) }
     LaunchedEffect(sharedVideo) { if (sharedVideo != null) screen = Screen.VideoSplitter }
+    LaunchedEffect(sharedImages) { if (sharedImages.isNotEmpty()) screen = Screen.ImageClean }
 
     fun toastIfDenied(ok: Boolean) {
         if (!ok) Toast.makeText(ctx, "Permission missing - see the card at the top", Toast.LENGTH_LONG).show()
@@ -110,11 +148,19 @@ private fun App(
             summaries = mapOf(
                 Tool.PrivateDns to privateDnsSummary(dnsState),
                 Tool.ScreenTimeout to (
-                    timeoutMs?.let { ms -> timeoutOptions.firstOrNull { it.ms == ms }?.label ?: ScreenTimeout.label(ms) } ?: "Unknown"
+                    if (KeepAwake.isOn(ctx)) "Kept awake ${KeepAwake.statusLabel(ctx)}"
+                    else timeoutMs?.let { ms -> timeoutOptions.firstOrNull { it.ms == ms }?.label ?: ScreenTimeout.label(ms) } ?: "Unknown"
                     ),
                 Tool.QrScanner to "Scan and create QR codes",
                 Tool.StatusSaver to "Save WhatsApp statuses",
                 Tool.VideoSplitter to "Cut videos for status",
+                Tool.ScreenTime to "App usage and history",
+                Tool.NotificationHistory to "Keep every message, even deleted",
+                Tool.WhatsAppChat to "Chat without saving the number",
+                Tool.AppManager to "Apps, versions, storage, debug builds",
+                Tool.BatteryHealth to "Health, temperature, charging",
+                Tool.ImageClean to "Resize photos, remove location",
+                Tool.ImagesToPdf to "Combine photos into a PDF",
             ),
             onOpen = { tool ->
                 screen = when (tool) {
@@ -123,6 +169,13 @@ private fun App(
                     Tool.QrScanner -> Screen.Qr
                     Tool.StatusSaver -> Screen.StatusSaver
                     Tool.VideoSplitter -> Screen.VideoSplitter
+                    Tool.ScreenTime -> Screen.ScreenTime
+                    Tool.NotificationHistory -> Screen.NotificationHistory
+                    Tool.WhatsAppChat -> Screen.WhatsAppChat
+                    Tool.AppManager -> Screen.AppManager
+                    Tool.BatteryHealth -> Screen.BatteryHealth
+                    Tool.ImageClean -> Screen.ImageClean
+                    Tool.ImagesToPdf -> Screen.ImagesToPdf
                 }
             },
         )
@@ -159,7 +212,10 @@ private fun App(
             baseOptions = timeoutOptions,
             customMs = customTimeouts,
             canWrite = canWriteSystem,
+            resumeTick = resumeTick,
+            onKeepAwakeChanged = { refresh() },
             onSelect = { ms ->
+                KeepAwake.forget(ctx)
                 toastIfDenied(ScreenTimeout.write(ctx, ms))
                 refresh()
             },
@@ -168,6 +224,17 @@ private fun App(
             onBack = { screen = Screen.Home },
         )
         Screen.Qr -> QrTool(onExit = { screen = Screen.Home })
+        Screen.ScreenTime -> ScreenTimeTool(resumeTick = resumeTick, onExit = { screen = Screen.Home })
+        Screen.NotificationHistory -> NotificationHistoryScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
+        Screen.WhatsAppChat -> WhatsAppChatScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
+        Screen.AppManager -> AppManagerScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
+        Screen.BatteryHealth -> BatteryHealthScreen(onBack = { screen = Screen.Home })
+        Screen.ImageClean -> ImageResizeScreen(
+            sharedImages = sharedImages,
+            onSharedImagesUsed = onSharedImagesUsed,
+            onBack = { screen = Screen.Home },
+        )
+        Screen.ImagesToPdf -> ImagesToPdfScreen(onBack = { screen = Screen.Home })
         Screen.StatusSaver -> StatusSaverScreen(
             resumeTick = resumeTick,
             onSplit = { uri -> splitVideo = uri; screen = Screen.VideoSplitter },
