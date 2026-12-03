@@ -6,7 +6,7 @@ Requires the one-time `WRITE_SECURE_SETTINGS` grant described in the [README](..
 
 - One on/off slider per saved provider; turning one on turns the others off.
 - Turning off the active provider sets Private DNS to **Off**.
-- A settings screen (gear icon) to add, edit and delete providers.
+- A settings screen (gear icon) to add, edit, delete and reorder providers. The up and down arrows move a provider; the main screen lists them in the same order.
 - Shows the phone's real current Private DNS state, including changes made in system Settings.
 
 ## Providers

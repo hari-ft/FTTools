@@ -1,43 +1,46 @@
 package com.pdns.switcher
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
+import com.pdns.switcher.apps.AppManagerScreen
+import com.pdns.switcher.battery.BatteryHealthScreen
+import com.pdns.switcher.images.ImageResizeScreen
+import com.pdns.switcher.notifications.NotificationHistoryScreen
+import com.pdns.switcher.pdf.ImagesToPdfScreen
+import com.pdns.switcher.qr.QrTool
+import com.pdns.switcher.screentime.ScreenTimeTool
 
 class MainActivity : ComponentActivity() {
     private var resumeTick by mutableIntStateOf(0)
+    private var sharedVideo by mutableStateOf<Uri?>(null)
+    private var sharedImages by mutableStateOf<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val dnsStore = DnsStore(this)
         val timeoutStore = TimeoutStore(this)
+        sharedVideo = sharedVideoOf(intent)
+        sharedImages = sharedImagesOf(intent)
         setContent {
-            val dark = isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
-                App(dnsStore, timeoutStore, resumeTick)
+            FtTheme {
+                App(
+                    dnsStore, timeoutStore, resumeTick, sharedVideo,
+                    onSharedVideoUsed = { sharedVideo = null },
+                    sharedImages = sharedImages,
+                    onSharedImagesUsed = { sharedImages = emptyList() },
+                )
             }
         }
     }
@@ -46,12 +49,42 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumeTick++
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        sharedVideoOf(intent)?.let { sharedVideo = it }
+        sharedImagesOf(intent).takeIf { it.isNotEmpty() }?.let { sharedImages = it }
+    }
+
+    private fun sharedImagesOf(intent: Intent?): List<Uri> {
+        if (intent?.type?.startsWith("image/") != true) return emptyList()
+        return when (intent.action) {
+            Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> androidx.core.content.IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty().filterNotNull()
+            else -> emptyList()
+        }
+    }
+
+    private fun sharedVideoOf(intent: Intent?): Uri? =
+        intent?.takeIf { it.action == Intent.ACTION_SEND && it.type?.startsWith("video/") == true }
+            ?.let { androidx.core.content.IntentCompat.getParcelableExtra(it, Intent.EXTRA_STREAM, Uri::class.java) }
 }
 
-private enum class Screen { Home, PrivateDns, DnsProviders, ScreenTimeout }
+private enum class Screen { Home, PrivateDns, DnsProviders, ScreenTimeout, VideoSplitter, Qr, StatusSaver, ScreenTime,
+    NotificationHistory, WhatsAppChat, AppManager, BatteryHealth, ImageClean, ImagesToPdf,
+}
 
 @Composable
-private fun App(dnsStore: DnsStore, timeoutStore: TimeoutStore, resumeTick: Int) {
+private fun App(
+    dnsStore: DnsStore,
+    timeoutStore: TimeoutStore,
+    resumeTick: Int,
+    sharedVideo: Uri?,
+    onSharedVideoUsed: () -> Unit,
+    sharedImages: List<Uri>,
+    onSharedImagesUsed: () -> Unit,
+) {
     val ctx = LocalContext.current
     var screen by rememberSaveable { mutableStateOf(Screen.Home) }
 
@@ -70,6 +103,19 @@ private fun App(dnsStore: DnsStore, timeoutStore: TimeoutStore, resumeTick: Int)
         canWriteSystem = Grants.canWriteSystemSettings(ctx)
     }
     LaunchedEffect(resumeTick) { refresh() }
+    DisposableEffect(Unit) {
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                refresh()
+            }
+        }
+        val resolver = ctx.contentResolver
+        resolver.registerContentObserver(android.provider.Settings.System.getUriFor(android.provider.Settings.System.SCREEN_OFF_TIMEOUT), false, observer)
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
+    var splitVideo by remember { mutableStateOf<Uri?>(null) }
+    LaunchedEffect(sharedVideo) { if (sharedVideo != null) screen = Screen.VideoSplitter }
+    LaunchedEffect(sharedImages) { if (sharedImages.isNotEmpty()) screen = Screen.ImageClean }
 
     fun toastIfDenied(ok: Boolean) {
         if (!ok) Toast.makeText(ctx, "Permission missing - see the card at the top", Toast.LENGTH_LONG).show()
@@ -99,11 +145,39 @@ private fun App(dnsStore: DnsStore, timeoutStore: TimeoutStore, resumeTick: Int)
     when (screen) {
         Screen.Home -> HomeScreen(
             hasSecure = hasSecure,
-            dnsSummary = privateDnsSummary(dnsState),
-            timeoutSummary = timeoutMs
-                ?.let { ms -> timeoutOptions.firstOrNull { it.ms == ms }?.label ?: ScreenTimeout.label(ms) }
-                ?: "Unknown",
-            onOpen = { screen = it },
+            summaries = mapOf(
+                Tool.PrivateDns to privateDnsSummary(dnsState),
+                Tool.ScreenTimeout to (
+                    if (KeepAwake.isOn(ctx)) "Kept awake ${KeepAwake.statusLabel(ctx)}"
+                    else timeoutMs?.let { ms -> timeoutOptions.firstOrNull { it.ms == ms }?.label ?: ScreenTimeout.label(ms) } ?: "Unknown"
+                    ),
+                Tool.QrScanner to "Scan and create QR codes",
+                Tool.StatusSaver to "Save WhatsApp statuses",
+                Tool.VideoSplitter to "Cut videos for status",
+                Tool.ScreenTime to "App usage and history",
+                Tool.NotificationHistory to "Keep every message, even deleted",
+                Tool.WhatsAppChat to "Chat without saving the number",
+                Tool.AppManager to "Apps, versions, storage, debug builds",
+                Tool.BatteryHealth to "Health, temperature, charging",
+                Tool.ImageClean to "Resize photos, remove location",
+                Tool.ImagesToPdf to "Combine photos into a PDF",
+            ),
+            onOpen = { tool ->
+                screen = when (tool) {
+                    Tool.PrivateDns -> Screen.PrivateDns
+                    Tool.ScreenTimeout -> Screen.ScreenTimeout
+                    Tool.QrScanner -> Screen.Qr
+                    Tool.StatusSaver -> Screen.StatusSaver
+                    Tool.VideoSplitter -> Screen.VideoSplitter
+                    Tool.ScreenTime -> Screen.ScreenTime
+                    Tool.NotificationHistory -> Screen.NotificationHistory
+                    Tool.WhatsAppChat -> Screen.WhatsAppChat
+                    Tool.AppManager -> Screen.AppManager
+                    Tool.BatteryHealth -> Screen.BatteryHealth
+                    Tool.ImageClean -> Screen.ImageClean
+                    Tool.ImagesToPdf -> Screen.ImagesToPdf
+                }
+            },
         )
         Screen.PrivateDns -> PrivateDnsScreen(
             entries = dnsEntries,
@@ -129,13 +203,19 @@ private fun App(dnsStore: DnsStore, timeoutStore: TimeoutStore, resumeTick: Int)
                 updateDnsEntries(dnsEntries.filterNot { it.id == e.id })
                 if (e.hostname == dnsState.activeHost) setDns(null)
             },
+            onMove = { from, to ->
+                updateDnsEntries(dnsEntries.toMutableList().apply { add(to, removeAt(from)) })
+            },
         )
         Screen.ScreenTimeout -> ScreenTimeoutScreen(
             currentMs = timeoutMs,
             baseOptions = timeoutOptions,
             customMs = customTimeouts,
             canWrite = canWriteSystem,
+            resumeTick = resumeTick,
+            onKeepAwakeChanged = { refresh() },
             onSelect = { ms ->
+                KeepAwake.forget(ctx)
                 toastIfDenied(ScreenTimeout.write(ctx, ms))
                 refresh()
             },
@@ -143,109 +223,27 @@ private fun App(dnsStore: DnsStore, timeoutStore: TimeoutStore, resumeTick: Int)
             onDeleteCustom = { ms -> updateCustomTimeouts(customTimeouts - ms) },
             onBack = { screen = Screen.Home },
         )
-    }
-}
-
-@Composable
-private fun HomeScreen(
-    hasSecure: Boolean,
-    dnsSummary: String,
-    timeoutSummary: String,
-    onOpen: (Screen) -> Unit,
-) {
-    ToolScaffold(title = "FTTools") { pad ->
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(pad).fillMaxSize(),
-        ) {
-            if (!hasSecure) item { SecureGrantCard() }
-            item { ToolCard("Private DNS", dnsSummary) { onOpen(Screen.PrivateDns) } }
-            item { ToolCard("Screen timeout", timeoutSummary) { onOpen(Screen.ScreenTimeout) } }
-        }
-    }
-}
-
-@Composable
-private fun ToolCard(title: String, summary: String, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Row(
-            Modifier.padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ToolScaffold(
-    title: String,
-    onBack: (() -> Unit)? = null,
-    actions: @Composable RowScope.() -> Unit = {},
-    floatingActionButton: @Composable () -> Unit = {},
-    content: @Composable (PaddingValues) -> Unit,
-) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(title) },
-                navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                        }
-                    }
-                },
-                actions = actions,
-            )
-        },
-        floatingActionButton = floatingActionButton,
-        content = content,
-    )
-}
-
-@Composable
-fun StatusCard(title: String, detail: String) {
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(detail, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
-fun SecureGrantCard() {
-    val ctx = LocalContext.current
-    Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("One-time setup needed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Android only lets apps change protected settings such as Private DNS after a permission " +
-                    "is granted from a computer. Connect the phone with USB debugging on and run:"
-            )
-            Text(Grants.SECURE_GRANT_COMMAND, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("adb", Grants.SECURE_GRANT_COMMAND))
-                Toast.makeText(ctx, "Copied", Toast.LENGTH_SHORT).show()
-            }) { Text("Copy command") }
-        }
+        Screen.Qr -> QrTool(onExit = { screen = Screen.Home })
+        Screen.ScreenTime -> ScreenTimeTool(resumeTick = resumeTick, onExit = { screen = Screen.Home })
+        Screen.NotificationHistory -> NotificationHistoryScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
+        Screen.WhatsAppChat -> WhatsAppChatScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
+        Screen.AppManager -> AppManagerScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
+        Screen.BatteryHealth -> BatteryHealthScreen(onBack = { screen = Screen.Home })
+        Screen.ImageClean -> ImageResizeScreen(
+            sharedImages = sharedImages,
+            onSharedImagesUsed = onSharedImagesUsed,
+            onBack = { screen = Screen.Home },
+        )
+        Screen.ImagesToPdf -> ImagesToPdfScreen(onBack = { screen = Screen.Home })
+        Screen.StatusSaver -> StatusSaverScreen(
+            resumeTick = resumeTick,
+            onSplit = { uri -> splitVideo = uri; screen = Screen.VideoSplitter },
+            onBack = { screen = Screen.Home },
+        )
+        Screen.VideoSplitter -> VideoSplitterScreen(
+            sharedVideo = sharedVideo ?: splitVideo,
+            onSharedVideoUsed = { onSharedVideoUsed(); splitVideo = null },
+            onBack = { screen = Screen.Home },
+        )
     }
 }

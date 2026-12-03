@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="file" path="logs/" />
+    <exclude domain="sharedpref" path="background_health.xml" />
+    <exclude domain="database" path="notifications.db" />
+    <exclude domain="database" path="notifications.db-wal" />
+    <exclude domain="database" path="notifications.db-shm" />
+    <exclude domain="sharedpref" path="notification_history.xml" />
+    <exclude domain="file" path="notification_media/" />
+</full-backup-content>

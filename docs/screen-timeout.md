@@ -11,6 +11,10 @@ An FTTools tool that sets how long the screen stays on without being touched bef
 - **Add custom** adds any duration from 5 seconds to 24 hours, in seconds, minutes or hours. Custom durations are marked "Custom" and have a delete icon; the phone's own durations can't be deleted.
 - The card at the top shows the current timeout, including changes made in system Settings.
 
+## Keep awake
+
+The **Keep awake** card at the top keeps the screen on for 30 min, 1 hour, 2 hours or with no limit, from the card or a Quick Settings tile, then restores your timeout. See [Keep awake](keep-awake.md).
+
 ## Permission
 
 This setting isn't protected, so the app can ask for it without a computer:
