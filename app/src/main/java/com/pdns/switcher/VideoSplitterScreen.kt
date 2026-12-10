@@ -1,17 +1,15 @@
 package com.pdns.switcher
 
+import android.app.Activity
 import android.content.Context
-import android.content.Intent
+import android.content.ContextWrapper
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,8 +48,15 @@ fun VideoSplitterScreen(sharedVideo: Uri?, onSharedVideoUsed: () -> Unit, onBack
 
     fun choose(uri: Uri?) {
         if (uri == null) return
-        VideoSplitter.reset()
+        VideoSplitter.reset(ctx)
         videoUri = uri
+    }
+
+    LaunchedEffect(Unit) { VideoSplitter.openScreen(ctx) }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (ctx.splitterActivity()?.isChangingConfigurations != true) VideoSplitter.leaveScreen(ctx)
+        }
     }
 
     LaunchedEffect(sharedVideo) {
@@ -71,6 +77,7 @@ fun VideoSplitterScreen(sharedVideo: Uri?, onSharedVideoUsed: () -> Unit, onBack
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { choose(it) }
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { choose(it) }
     val working = splitState is SplitState.Working
+    var historyTick by remember { mutableIntStateOf(0) }
 
     ToolScaffold(title = "Video splitter", onBack = onBack, tool = Tool.VideoSplitter) { pad ->
         LazyColumn(
@@ -129,42 +136,28 @@ fun VideoSplitterScreen(sharedVideo: Uri?, onSharedVideoUsed: () -> Unit, onBack
                     item {
                         SplitControls(
                             state = splitState,
-                            onSplit = { VideoSplitter.start(ctx, info, plan) },
+                            separatePlan = VideoSplitter.separatePlan(info),
+                            onSplit = { VideoSplitter.start(ctx, info, plan, limitS) },
+                            onSeparate = { VideoSplitter.separate(ctx, info) },
                             onCancel = VideoSplitter::cancel,
                         )
                     }
                     val done = splitState as? SplitState.Done
                     if (done != null) {
-                        item {
-                            Card(Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("${done.outputs.size} pieces saved", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                    Text("Gallery folder: ${done.folder}", style = MaterialTheme.typography.bodySmall)
-                                    Button(onClick = { shareVideos(ctx, done.outputs) }) {
-                                        Icon(Icons.Default.Share, null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Share all")
-                                    }
-                                }
-                            }
-                        }
-                        itemsIndexed(done.outputs) { i, uri ->
-                            Card(Modifier.fillMaxWidth()) {
-                                Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        "Part ${i + 1} · ${plan.pieces.getOrNull(i)?.let { VideoSplitter.label(it.durationUs) }.orEmpty()}",
-                                        Modifier.weight(1f),
-                                        style = MaterialTheme.typography.titleMedium,
-                                    )
-                                    IconButton(onClick = { shareVideos(ctx, listOf(uri)) }) {
-                                        Icon(Icons.Default.Share, contentDescription = "Share part ${i + 1}")
-                                    }
-                                }
+                        item(key = "done-" + done.record.id) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    doneMessage(done.record),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                SplitRecordCard(done.record, startExpanded = true, onChanged = { historyTick++ })
                             }
                         }
                     }
                 }
             }
+            item(key = "history") { SplitHistorySection(refreshKey = historyTick, onChanged = { historyTick++ }) }
         }
     }
 }
@@ -230,21 +223,84 @@ private fun PlanCard(plan: SplitPlan, limitS: Int) {
     }
 }
 
+private fun doneMessage(record: SplitRecord): String {
+    val what = if (record.kind == SplitKind.SEPARATE) "a silent video and its sound as an audio file" else "${record.parts.size} parts"
+    val kept = if (record.transient) {
+        "History is off, so they're deleted when you pick another video, start again or leave this screen."
+    } else {
+        "They're also kept in History."
+    }
+    return "Done: $what. Play, share or save them below. $kept"
+}
+
+private fun workingLabel(state: SplitState.Working): String =
+    if (state.kind == SplitKind.SEPARATE) {
+        when {
+            state.piece == 1 && state.lossless -> "Copying the video track (1 of 2)"
+            state.piece == 1 -> "Re-encoding the video without sound (1 of 2)"
+            state.lossless -> "Copying the sound (2 of 2)"
+            else -> "Converting the sound to AAC (2 of 2)"
+        }
+    } else {
+        "${if (state.lossless) "Cutting" else "Re-encoding"} piece ${state.piece} of ${state.total}"
+    }
+
+private fun separateNote(plan: SeparatePlan): String = when {
+    plan.videoLossless && plan.audioLossless -> "Separate audio and video makes a silent MP4 and an M4A sound file in original quality."
+    plan.videoLossless -> "Separate audio and video keeps the picture in original quality; the sound is converted to AAC, which takes longer."
+    plan.audioLossless -> "Separate audio and video keeps the sound in original quality; the picture is re-encoded to H.264, which takes longer."
+    else -> "Separate audio and video re-encodes both to H.264 and AAC, which takes longer."
+}
+
 @Composable
-private fun SplitControls(state: SplitState, onSplit: () -> Unit, onCancel: () -> Unit) {
-    when (state) {
-        is SplitState.Working -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${if (state.lossless) "Cutting" else "Re-encoding"} piece ${state.piece} of ${state.total}")
+private fun SplitControls(
+    state: SplitState,
+    separatePlan: SeparatePlan,
+    onSplit: () -> Unit,
+    onSeparate: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    if (state is SplitState.Working) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(workingLabel(state))
             LinearProgressIndicator(progress = { state.fraction }, modifier = Modifier.fillMaxWidth())
             OutlinedButton(onClick = onCancel) { Text("Cancel") }
         }
-        is SplitState.Failed -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ErrorCard("Split failed", state.message)
-            Button(onClick = onSplit) { Text("Try again") }
-        }
-        is SplitState.Done -> OutlinedButton(onClick = onSplit) { Text("Split again") }
-        SplitState.Idle -> Button(onClick = onSplit, modifier = Modifier.fillMaxWidth()) { Text("Split") }
+        return
     }
+    val lastKind = when (state) {
+        is SplitState.Done -> state.record.kind
+        is SplitState.Failed -> state.kind
+        else -> null
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state is SplitState.Failed) {
+            ErrorCard(if (state.kind == SplitKind.SEPARATE) "Separating failed" else "Split failed", state.message)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Button(onClick = onSplit, modifier = Modifier.weight(1f)) {
+                Text(if (lastKind == SplitKind.SPLIT) "Split again" else "Split")
+            }
+            OutlinedButton(
+                onClick = onSeparate,
+                enabled = separatePlan.problem == null,
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(if (lastKind == SplitKind.SEPARATE) "Separate again" else "Separate audio and video", textAlign = TextAlign.Center)
+            }
+        }
+        Text(
+            separatePlan.problem ?: separateNote(separatePlan),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+private tailrec fun Context.splitterActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.splitterActivity()
+    else -> null
 }
 
 @Composable
@@ -262,13 +318,3 @@ private fun ErrorCard(title: String, detail: String) {
 
 private fun sizeLabel(bytes: Long): String =
     if (bytes >= 1_000_000_000) "%.1f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
-
-private fun shareVideos(ctx: Context, uris: List<Uri>) {
-    val intent = if (uris.size == 1) {
-        Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
-    } else {
-        Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-    }
-    intent.setType("video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    ctx.startActivity(Intent.createChooser(intent, "Share video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-}

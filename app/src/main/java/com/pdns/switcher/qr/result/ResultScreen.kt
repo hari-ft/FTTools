@@ -190,7 +190,7 @@ private fun Header(scan: ScanEntity, content: ScanContent) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                barcodeFormatName(scan.format) + " · " + relativeTime(scan.createdAt),
+                (if (scan.created) "Created · " else "") + barcodeFormatName(scan.format) + " · " + relativeTime(scan.createdAt),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

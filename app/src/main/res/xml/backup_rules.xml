@@ -7,4 +7,5 @@
     <exclude domain="database" path="notifications.db-shm" />
     <exclude domain="sharedpref" path="notification_history.xml" />
     <exclude domain="file" path="notification_media/" />
+    <exclude domain="file" path="splits/" />
 </full-backup-content>

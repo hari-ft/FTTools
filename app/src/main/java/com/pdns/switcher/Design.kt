@@ -14,6 +14,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.LockClock
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
@@ -47,17 +50,20 @@ import androidx.compose.ui.unit.dp
 
 enum class Tool(val title: String, val icon: ImageVector, val accent: ToolAccent) {
     PrivateDns("Private DNS", Icons.Rounded.Dns, ToolAccent.Dns),
+    ScreenTime("Screen time", Icons.Rounded.Insights, ToolAccent.ScreenTime),
+    WhatsAppChat("WhatsApp Chat", Icons.AutoMirrored.Rounded.Chat, ToolAccent.Chat),
+    StatusSaver("Status saver", Icons.Rounded.SaveAlt, ToolAccent.Status),
+    CallRecordings("Call recordings", Icons.Rounded.RecordVoiceOver, ToolAccent.CallRecordings),
+    VideoSplitter("Video splitter", Icons.Rounded.ContentCut, ToolAccent.Splitter),
     ScreenTimeout("Screen timeout", Icons.Rounded.LockClock, ToolAccent.Timeout),
     QrScanner("QR scanner", Icons.Rounded.QrCodeScanner, ToolAccent.Qr),
-    StatusSaver("Status saver", Icons.Rounded.SaveAlt, ToolAccent.Status),
-    VideoSplitter("Video splitter", Icons.Rounded.ContentCut, ToolAccent.Splitter),
-    ScreenTime("Screen time", Icons.Rounded.Insights, ToolAccent.ScreenTime),
-    NotificationHistory("Notification history", Icons.Rounded.NotificationsActive, ToolAccent.Notifications),
-    WhatsAppChat("WhatsApp Chat", Icons.AutoMirrored.Rounded.Chat, ToolAccent.Chat),
-    AppManager("App manager", Icons.Rounded.Apps, ToolAccent.AppManager),
-    BatteryHealth("Battery health", Icons.Rounded.BatteryChargingFull, ToolAccent.Battery),
     ImageClean("Image resize", Icons.Rounded.PhotoSizeSelectLarge, ToolAccent.ImageClean),
     ImagesToPdf("Images to PDF", Icons.Rounded.PictureAsPdf, ToolAccent.Pdf),
+    NotificationHistory("Notification history", Icons.Rounded.NotificationsActive, ToolAccent.Notifications),
+    AppManager("App manager", Icons.Rounded.Apps, ToolAccent.AppManager),
+    BatteryHealth("Battery health", Icons.Rounded.BatteryChargingFull, ToolAccent.Battery),
+    DeviceInfo("Device info", Icons.Rounded.PhoneAndroid, ToolAccent.DeviceInfo),
+    StorageCleanup("Storage cleanup", Icons.Rounded.CleaningServices, ToolAccent.StorageCleanup),
 }
 
 @Composable

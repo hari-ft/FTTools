@@ -12,4 +12,5 @@ data class ScanEntity(
     val kind: String,
     val title: String,
     val createdAt: Long,
+    val created: Boolean = false,
 )

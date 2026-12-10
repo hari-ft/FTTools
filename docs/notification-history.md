@@ -26,16 +26,27 @@ The tool checks access each time you come back to it. Until access is on, it sho
 - Back steps out one level: chat or Other notifications › app › main screen › home.
 - Times are shown Indian style, for example `16 Nov 2026, 1:15 pm`.
 
+### Turning it off
+
+Notification history has a master switch, **Record notifications**, which is on by default. Turn it off from **⋮ › Turn history off** or the switch at the top of **⋮ › Settings**.
+
+- A confirmation asks first, with an optional **Also delete everything already saved** tick box. Without the tick, what's already saved stays and can still be read and searched.
+- While it's off nothing is recorded from any app, even the ones turned on in **Apps to record**. The listener asks Android to unbind it (`requestUnbind`) and ignores anything that still arrives.
+- The main screen shows a **Notification history is off** card with a switch to turn it back on (also **⋮ › Turn history on**).
+- Your chosen apps and the Keep history setting are kept, so turning it back on carries on exactly as before. Turning it on asks Android to reconnect the listener (`requestRebind`); notification access in Android settings is not changed either way.
+
 ### Menu and settings
 
 - **⋮ › Apps to record**: every installed app that has a launcher icon, plus any app that already has history. Each has a switch. There's a search box. Apps that are on are listed first, then the rest alphabetically, with WhatsApp and WhatsApp Business suggested first. Turning an app off keeps what's already saved until you clear it.
 - **⋮ › Keep history**: 1 day, 7 days, 30 days (default), 90 days, 6 months, 1 year or Forever. Changing it deletes older items (and their saved pictures) straight away. After that, pruning runs automatically, at most every six hours, when something new is recorded.
-- **⋮ › Settings**: the same two settings, notification access status with a button to the Android setting, the vivo hint, and **Clear all history**.
+- **⋮ › Turn history off** / **Turn history on**: the master switch described above.
+- **⋮ › Settings**: the master switch, the same two settings, notification access status with a button to the Android setting, the vivo hint, and **Clear all history**.
 - **⋮ › Clear all history** on the main screen, after a confirmation.
 - Inside an app, **⋮ › Stop recording this app** (or **Record this app**) and **⋮ › Clear this app's history**.
 
 ## What isn't recorded
 
+- Anything at all while notification history is turned off.
 - Any app you haven't turned on in **Apps to record**. This is checked first, before the notification is read at all.
 - FTTools's own notifications.
 - Ongoing notifications (music players, downloads, navigation, "Checking for new messages") and foreground-service notifications.
@@ -66,10 +77,10 @@ The tool checks access each time you come back to it. Until access is on, it sho
 Everything stays on the phone. FTTools has no internet permission and sends nothing anywhere. Notifications can contain OTPs and bank alerts, so:
 
 - Only the apps you turn on are recorded.
-- The history is kept in the app's private database, `notifications.db`, the pictures in `files/notification_media/`, and the settings in the SharedPreferences file `notification_history.xml` (keys `recorded_apps` and `retention_days`). All are meant to be excluded from Android's cloud backup and device transfer.
+- The history is kept in the app's private database, `notifications.db`, the pictures in `files/notification_media/`, and the settings in the SharedPreferences file `notification_history.xml` (keys `history_enabled`, `recorded_apps` and `retention_days`). All are meant to be excluded from Android's cloud backup and device transfer.
 - Copied text is marked sensitive on Android 13 and newer. A picture leaves the phone only if you share it yourself.
 - **Clear all history** or uninstalling FTTools removes everything.
-- Turning off notification access in Android settings stops all recording straight away.
+- Turning notification history off, or turning off notification access in Android settings, stops all recording straight away.
 
 ## Permissions
 
@@ -77,7 +88,7 @@ Notification access (the "notification listener" special permission), granted by
 
 ## How it works
 
-`NotificationLogService` is a `NotificationListenerService`. For each posted notification it first checks the package against the `recorded_apps` allow list and returns at once if it isn't there. It then skips FTTools itself, ongoing, foreground-service and group-summary notifications. The rest is parsed on a background coroutine: the title (`EXTRA_CONVERSATION_TITLE`, `EXTRA_TITLE_BIG`, `EXTRA_TITLE`) and the full text. For messaging notifications it reads each message with `NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification` (falling back to `Notification.MessagingStyle.Message.getMessagesFromBundleArray` on `EXTRA_MESSAGES`): sender, text, timestamp and any image data URI, plus the chat name and whether it's a group. Known messaging apps that post plain `CATEGORY_MESSAGE` notifications are stored as a chat named after the title. Messages with no sender, or from the phone's own user, are saved as "You". For other notifications `EXTRA_PICTURE` (or `EXTRA_PICTURE_ICON` on Android 12 and newer) is kept for saving. The coroutine scope is cancelled when the listener disconnects.
+`NotificationLogService` is a `NotificationListenerService`. While the `history_enabled` setting is off it calls `requestUnbind()` (on connect, on any posted notification, and as soon as the setting changes, through a SharedPreferences listener) and records nothing; turning it on calls `NotificationListenerService.requestRebind`. Otherwise, for each posted notification it first checks the package against the `recorded_apps` allow list and returns at once if it isn't there. It then skips FTTools itself, ongoing, foreground-service and group-summary notifications. The rest is parsed on a background coroutine: the title (`EXTRA_CONVERSATION_TITLE`, `EXTRA_TITLE_BIG`, `EXTRA_TITLE`) and the full text. For messaging notifications it reads each message with `NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification` (falling back to `Notification.MessagingStyle.Message.getMessagesFromBundleArray` on `EXTRA_MESSAGES`): sender, text, timestamp and any image data URI, plus the chat name and whether it's a group. Known messaging apps that post plain `CATEGORY_MESSAGE` notifications are stored as a chat named after the title. Messages with no sender, or from the phone's own user, are saved as "You". For other notifications `EXTRA_PICTURE` (or `EXTRA_PICTURE_ICON` on Android 12 and newer) is kept for saving. The coroutine scope is cancelled when the listener disconnects.
 
 WhatsApp posts the chat again with all unread messages every time a new one arrives, so messages are stored one by one and de-duplicated on app + chat + sender + text + timestamp, both in code and with a unique index in the database. Images are copied only for messages that are actually new; a copy whose row turns out to be a duplicate is deleted. Summary lines are dropped. When a message changes to "This message was deleted", the tool finds the saved message from the same sender in the same chat with the same timestamp (or the closest one within a minute), keeps its text and marks it deleted. If the original was never seen, the placeholder is saved once, marked deleted.
 
@@ -91,7 +102,7 @@ Notifications that aren't messages are saved as single entries; a re-post with t
 | `notifications/NotificationText.kt` | Retention options, app list ordering, messaging app list, media names, full text choice, summary and "deleted" line detection, de-duplication and deletion matching, Indian-style time formats |
 | `notifications/NotificationData.kt` | Room entities, DAO and the `notifications.db` database |
 | `notifications/NotificationMedia.kt` | Copying and saving pictures to `files/notification_media/`, deleting them, decoding thumbnails, sharing |
-| `notifications/NotificationHistoryStore.kt` | Settings (`recorded_apps`, `retention_days`), recording, pruning, clearing, notification access check and intents |
-| `notifications/NotificationHistoryScreen.kt` | Tool screen and navigation: access and choose-apps cards, overview, app list, search, chat list, chat view, other notifications, apps to record, settings |
+| `notifications/NotificationHistoryStore.kt` | Settings (`history_enabled`, `recorded_apps`, `retention_days`), recording, pruning, clearing, notification access check and intents |
+| `notifications/NotificationHistoryScreen.kt` | Tool screen and navigation: master switch, off card and turn-off dialog, access and choose-apps cards, overview, app list, search, chat list, chat view, other notifications, apps to record, settings |
 | `notifications/NotificationHistoryViews.kt` | Shared pieces: rows, chat bubbles, notification cards, thumbnails, full-screen image viewer, retention dialog |
 | `test/.../notifications/NotificationTextTest.kt` | Unit tests for parsing, de-duplication, deletion, retention, app ordering, media names and time formats |

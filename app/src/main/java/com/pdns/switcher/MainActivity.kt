@@ -15,6 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.pdns.switcher.apps.AppManagerScreen
 import com.pdns.switcher.battery.BatteryHealthScreen
+import com.pdns.switcher.callrec.CallRecordingsScreen
+import com.pdns.switcher.device.DeviceInfoScreen
+import com.pdns.switcher.storage.StorageCleanupScreen
 import com.pdns.switcher.images.ImageResizeScreen
 import com.pdns.switcher.notifications.NotificationHistoryScreen
 import com.pdns.switcher.pdf.ImagesToPdfScreen
@@ -73,6 +76,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class Screen { Home, PrivateDns, DnsProviders, ScreenTimeout, VideoSplitter, Qr, StatusSaver, ScreenTime,
     NotificationHistory, WhatsAppChat, AppManager, BatteryHealth, ImageClean, ImagesToPdf,
+    DeviceInfo, StorageCleanup, CallRecordings,
 }
 
 @Composable
@@ -161,6 +165,9 @@ private fun App(
                 Tool.BatteryHealth to "Health, temperature, charging",
                 Tool.ImageClean to "Resize photos, remove location",
                 Tool.ImagesToPdf to "Combine photos into a PDF",
+                Tool.CallRecordings to "Recorded calls by contact, with a player",
+                Tool.DeviceInfo to "${android.os.Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE}",
+                Tool.StorageCleanup to "Large files and duplicate photos",
             ),
             onOpen = { tool ->
                 screen = when (tool) {
@@ -176,6 +183,9 @@ private fun App(
                     Tool.BatteryHealth -> Screen.BatteryHealth
                     Tool.ImageClean -> Screen.ImageClean
                     Tool.ImagesToPdf -> Screen.ImagesToPdf
+                    Tool.CallRecordings -> Screen.CallRecordings
+                    Tool.DeviceInfo -> Screen.DeviceInfo
+                    Tool.StorageCleanup -> Screen.StorageCleanup
                 }
             },
         )
@@ -235,6 +245,9 @@ private fun App(
             onBack = { screen = Screen.Home },
         )
         Screen.ImagesToPdf -> ImagesToPdfScreen(onBack = { screen = Screen.Home })
+        Screen.CallRecordings -> CallRecordingsScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
+        Screen.DeviceInfo -> DeviceInfoScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
+        Screen.StorageCleanup -> StorageCleanupScreen(resumeTick = resumeTick, onBack = { screen = Screen.Home })
         Screen.StatusSaver -> StatusSaverScreen(
             resumeTick = resumeTick,
             onSplit = { uri -> splitVideo = uri; screen = Screen.VideoSplitter },

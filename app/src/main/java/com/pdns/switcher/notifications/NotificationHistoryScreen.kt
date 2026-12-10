@@ -14,18 +14,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -102,10 +106,13 @@ fun NotificationHistoryScreen(resumeTick: Int, onBack: () -> Unit) {
     var retentionDialog by remember { mutableStateOf(false) }
     var recorded by remember { mutableStateOf(NotificationHistoryStore.recorded(ctx)) }
     var retention by remember { mutableStateOf(NotificationHistoryStore.retention(ctx)) }
+    var enabled by remember { mutableStateOf(NotificationHistoryStore.isEnabled(ctx)) }
+    var turnOffDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(resumeTick) {
         hasAccess = NotificationHistoryStore.hasAccess(ctx)
         recorded = NotificationHistoryStore.recorded(ctx)
+        enabled = NotificationHistoryStore.isEnabled(ctx)
     }
 
     val history by remember { dao.appSummaries() }.collectAsState(initial = null)
@@ -138,6 +145,31 @@ fun NotificationHistoryScreen(resumeTick: Int, onBack: () -> Unit) {
     fun setRecorded(packageName: String, record: Boolean) {
         NotificationHistoryStore.setRecorded(ctx, packageName, record)
         recorded = NotificationHistoryStore.recorded(ctx)
+    }
+
+    fun turnOn() {
+        NotificationHistoryStore.setEnabled(ctx, true)
+        enabled = true
+        Toast.makeText(ctx, "Notification history is on", Toast.LENGTH_SHORT).show()
+    }
+
+    fun turnOff(clear: Boolean) {
+        turnOffDialog = false
+        NotificationHistoryStore.setEnabled(ctx, false)
+        enabled = false
+        scope.launch {
+            if (clear) {
+                withContext(Dispatchers.IO) { runCatching { NotificationHistoryStore.clearAll(ctx) } }
+                openConversation = null
+                openOther = false
+                openPackage = null
+            }
+            Toast.makeText(ctx, if (clear) "Turned off and cleared" else "Notification history is off", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun setEnabledFromSwitch(on: Boolean) {
+        if (on) turnOn() else turnOffDialog = true
     }
 
     fun pickRetention(option: Retention) {
@@ -175,6 +207,10 @@ fun NotificationHistoryScreen(resumeTick: Int, onBack: () -> Unit) {
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                     val pkg = openPackage
                     if (pkg == null) {
+                        DropdownMenuItem(
+                            text = { Text(if (enabled) "Turn history off" else "Turn history on") },
+                            onClick = { menuOpen = false; setEnabledFromSwitch(!enabled) },
+                        )
                         DropdownMenuItem(text = { Text("Apps to record") }, onClick = { menuOpen = false; showApps = true })
                         DropdownMenuItem(text = { Text("Keep history: ${retention.label}") }, onClick = { menuOpen = false; retentionDialog = true })
                         DropdownMenuItem(text = { Text("Settings") }, onClick = { menuOpen = false; showSettings = true })
@@ -204,11 +240,11 @@ fun NotificationHistoryScreen(resumeTick: Int, onBack: () -> Unit) {
             val conversation = openConversation
             when {
                 pkg != null && conversation != null -> ChatPane(dao, pkg, conversation)
-                pkg != null && openOther -> PlainPane(dao, pkg, isRecorded = pkg in recorded)
+                pkg != null && openOther -> PlainPane(dao, pkg, isRecorded = enabled && pkg in recorded)
                 pkg != null -> AppPane(
                     dao = dao,
                     packageName = pkg,
-                    isRecorded = pkg in recorded,
+                    isRecorded = enabled && pkg in recorded,
                     onConversation = { openConversation = it },
                     onOther = { openOther = true },
                 )
@@ -218,6 +254,8 @@ fun NotificationHistoryScreen(resumeTick: Int, onBack: () -> Unit) {
                     onToggle = ::setRecorded,
                 )
                 showSettings -> SettingsPane(
+                    enabled = enabled,
+                    onEnabled = ::setEnabledFromSwitch,
                     recordedCount = recorded.size,
                     retention = retention,
                     hasAccess = hasAccess,
@@ -232,6 +270,8 @@ fun NotificationHistoryScreen(resumeTick: Int, onBack: () -> Unit) {
                     recorded = recorded,
                     retention = retention,
                     hasAccess = hasAccess,
+                    enabled = enabled,
+                    onTurnOn = ::turnOn,
                     query = query,
                     onQuery = { query = it },
                     onOpenAccess = { openAccessSettings(ctx) },
@@ -242,6 +282,10 @@ fun NotificationHistoryScreen(resumeTick: Int, onBack: () -> Unit) {
                 )
             }
         }
+    }
+
+    if (turnOffDialog) {
+        TurnOffDialog(onConfirm = ::turnOff, onDismiss = { turnOffDialog = false })
     }
 
     if (retentionDialog) {
@@ -288,6 +332,8 @@ private fun MainPane(
     recorded: Set<String>,
     retention: Retention,
     hasAccess: Boolean,
+    enabled: Boolean,
+    onTurnOn: () -> Unit,
     query: String,
     onQuery: (String) -> Unit,
     onOpenAccess: () -> Unit,
@@ -311,16 +357,20 @@ private fun MainPane(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
-        if (!hasAccess) item { AccessCard(onOpenAccess) }
-        if (recorded.isEmpty()) item { ChooseAppsCard(onChooseApps) }
-        item { OverviewCard(recordedLabels, recorded.size, retention, onChooseApps, onRetention) }
+        if (!enabled) {
+            item { HistoryOffCard(onTurnOn) }
+        } else {
+            if (!hasAccess) item { AccessCard(onOpenAccess) }
+            if (recorded.isEmpty()) item { ChooseAppsCard(onChooseApps) }
+            item { OverviewCard(recordedLabels, recorded.size, retention, onChooseApps, onRetention) }
+        }
         if (apps == null) {
             item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() } }
             return@LazyColumn
         }
         val hasHistory = apps.any { it.count > 0 }
         if (!hasHistory && trimmed.isEmpty()) {
-            if (recorded.isNotEmpty()) {
+            if (recorded.isNotEmpty() && enabled) {
                 if (hasAccess) {
                     item {
                         StatusCard(
@@ -329,7 +379,7 @@ private fun MainPane(
                         )
                     }
                 }
-                items(apps, key = { it.packageName }) { app -> AppRow(app, recording = app.packageName in recorded) { onApp(app.packageName) } }
+                items(apps, key = { it.packageName }) { app -> AppRow(app, recording = enabled && app.packageName in recorded) { onApp(app.packageName) } }
                 item { VivoHint() }
             }
             return@LazyColumn
@@ -350,7 +400,7 @@ private fun MainPane(
             )
         }
         if (trimmed.isEmpty()) {
-            items(apps, key = { it.packageName }) { app -> AppRow(app, recording = app.packageName in recorded) { onApp(app.packageName) } }
+            items(apps, key = { it.packageName }) { app -> AppRow(app, recording = enabled && app.packageName in recorded) { onApp(app.packageName) } }
         } else {
             val results = hits
             when {
@@ -376,6 +426,73 @@ private fun MainPane(
         }
     }
     viewing?.let { ImageViewer(it) { viewing = null } }
+}
+
+@Composable
+private fun HistoryOffCard(onTurnOn: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Rounded.NotificationsOff, contentDescription = null)
+                Text("Notification history is off", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            }
+            Text("Nothing is being recorded, from any app. Your chosen apps and settings are kept for when you turn it back on.")
+            MasterSwitchRow(enabled = false, onEnabled = { if (it) onTurnOn() })
+        }
+    }
+}
+
+@Composable
+private fun MasterSwitchRow(enabled: Boolean, onEnabled: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = enabled, role = Role.Switch, onValueChange = onEnabled)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Record notifications", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Switch(checked = enabled, onCheckedChange = null)
+    }
+}
+
+@Composable
+private fun TurnOffDialog(onConfirm: (Boolean) -> Unit, onDismiss: () -> Unit) {
+    var clear by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Turn off notification history?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Nothing new is recorded from any app until you turn it back on. Your chosen apps and settings are kept.")
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = clear, role = Role.Checkbox, onValueChange = { clear = it }),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = clear, onCheckedChange = null)
+                    Text("Also delete everything already saved", modifier = Modifier.padding(start = 12.dp))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(clear) }) {
+                Text(
+                    if (clear) "Turn off and delete" else "Turn off",
+                    color = if (clear) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -686,6 +803,8 @@ private fun AppSwitchRow(app: AppChoice, checked: Boolean, suggested: Boolean, o
 
 @Composable
 private fun SettingsPane(
+    enabled: Boolean,
+    onEnabled: (Boolean) -> Unit,
     recordedCount: Int,
     retention: Retention,
     hasAccess: Boolean,
@@ -699,6 +818,22 @@ private fun SettingsPane(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Notification history", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (enabled) {
+                            "On. Notifications from the apps you chose are recorded."
+                        } else {
+                            "Off. Nothing is recorded from any app. Your choices below are kept."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    MasterSwitchRow(enabled = enabled, onEnabled = onEnabled)
+                }
+            }
+        }
         item {
             Card(Modifier.fillMaxWidth()) {
                 Column {

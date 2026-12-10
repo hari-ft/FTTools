@@ -13,7 +13,7 @@ An FTTools tool that sets how long the screen stays on without being touched bef
 
 ## Keep awake
 
-The **Keep awake** card at the top keeps the screen on for 30 min, 1 hour, 2 hours or with no limit, from the card or a Quick Settings tile, then restores your timeout. See [Keep awake](keep-awake.md).
+The **Keep awake** card at the top keeps the screen on for 30 min, 1 hour, 2 hours or with no limit, from the card or a Quick Settings tile, then restores your timeout. Its **Quick Settings tile** switch removes the tile or adds it back. See [Keep awake](keep-awake.md).
 
 ## Permission
 

@@ -3,4 +3,6 @@
     <cache-path name="shared" path="shared/" />
     <files-path name="logs" path="logs/" />
     <files-path name="notification_media" path="notification_media/" />
+    <files-path name="splits" path="splits/" />
+    <external-path name="call_recordings" path="Recordings/Record/Call/" />
 </paths>

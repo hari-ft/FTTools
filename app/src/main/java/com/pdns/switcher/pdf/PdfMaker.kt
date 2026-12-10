@@ -1,77 +1,94 @@
 package com.pdns.switcher.pdf
 
-import android.app.ActivityManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageDecoder
 import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Environment
 import android.provider.MediaStore
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.nio.ByteBuffer
 import kotlin.coroutines.coroutineContext
-import kotlin.math.max
 
 data class PdfOptions(
     val pageSize: PageSize = PageSize.A4,
     val margin: PageMargin = PageMargin.Small,
     val quality: PdfQuality = PdfQuality.Medium,
+    val resolution: ImageResolution = ImageResolution.Px1600,
+    val grayscale: Boolean = false,
 )
 
-data class PdfResult(val uri: Uri, val name: String, val bytes: Long, val pages: Int, val longEdgePx: Int, val loweredForMemory: Boolean)
+data class PdfDraft(val file: File, val name: String, val bytes: Long, val pages: Int)
+
+data class PdfResult(val uri: Uri, val name: String, val bytes: Long, val pages: Int)
+
+class EncodedPage(val jpeg: ByteArray, val width: Int, val height: Int)
 
 object PdfMaker {
     val FOLDER = "${Environment.DIRECTORY_DOCUMENTS}/FTTools"
-    private const val BYTES_PER_PIXEL = 4L
-    private const val MAX_BUDGET_BYTES = 600L * 1024 * 1024
+    private const val DRAFT_DIR = "shared/pdf"
 
-    suspend fun build(
+    suspend fun buildDraft(
         ctx: Context,
         images: List<Uri>,
         options: PdfOptions,
         fileName: String,
         onProgress: (done: Int, total: Int) -> Unit,
-    ): PdfResult = withContext(Dispatchers.IO) {
+    ): PdfDraft = withContext(Dispatchers.IO) {
         require(images.isNotEmpty()) { "Add at least one image" }
-        val longEdge = PdfLayout.longEdgeFor(options.quality, images.size, pixelBudget(ctx))
-        val workDir = File(ctx.cacheDir, "pdf").apply { mkdirs() }
-        val tmp = File(workDir, "build-${System.nanoTime()}.pdf")
-        val doc = PdfDocument()
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        clearDrafts(ctx)
+        val dir = File(ctx.cacheDir, "$DRAFT_DIR/${System.nanoTime()}").apply { mkdirs() }
+        val name = "${cleanName(fileName)}.pdf"
+        val file = File(dir, name)
+        var ok = false
         try {
-            images.forEachIndexed { index, uri ->
+            JpegPdfWriter(file.outputStream().buffered()).use { writer ->
+                images.forEachIndexed { index, uri ->
+                    coroutineContext.ensureActive()
+                    val page = encodePage(ctx, uri, options)
+                    val layout = PdfLayout.layout(page.width, page.height, options.pageSize, options.margin)
+                    writer.addPage(page.jpeg, page.width, page.height, layout)
+                    withContext(Dispatchers.Main) { onProgress(index + 1, images.size) }
+                }
                 coroutineContext.ensureActive()
-                val bitmap = pageBitmap(ctx, uri, longEdge, options.quality.jpegQuality)
-                val layout = PdfLayout.layout(bitmap.width, bitmap.height, options.pageSize, options.margin)
-                val page = doc.startPage(PdfDocument.PageInfo.Builder(layout.pageWidth, layout.pageHeight, index + 1).create())
-                page.canvas.drawColor(Color.WHITE)
-                page.canvas.drawBitmap(bitmap, null, RectF(layout.left, layout.top, layout.left + layout.width, layout.top + layout.height), paint)
-                doc.finishPage(page)
-                withContext(Dispatchers.Main) { onProgress(index + 1, images.size) }
+                writer.finish()
             }
-            coroutineContext.ensureActive()
-            tmp.outputStream().use { doc.writeTo(it) }
-            doc.close()
-            val name = "${cleanName(fileName)}.pdf"
-            val saved = saveToDocuments(ctx, tmp, name)
-            PdfResult(saved, name, tmp.length(), images.size, longEdge, longEdge < options.quality.longEdgePx)
+            ok = true
+            PdfDraft(file, name, file.length(), images.size)
         } finally {
-            runCatching { doc.close() }
-            tmp.delete()
+            if (!ok) dir.deleteRecursively()
         }
+    }
+
+    suspend fun save(ctx: Context, draft: PdfDraft, displayName: String = draft.name): PdfResult = withContext(Dispatchers.IO) {
+        val uri = saveToDocuments(ctx, draft.file, displayName)
+        PdfResult(uri, displayName, draft.bytes, draft.pages)
+    }
+
+    suspend fun encodedSize(ctx: Context, uri: Uri, options: PdfOptions): Long = withContext(Dispatchers.IO) {
+        encodePage(ctx, uri, options).jpeg.size.toLong()
+    }
+
+    fun clearDrafts(ctx: Context) {
+        File(ctx.cacheDir, DRAFT_DIR).deleteRecursively()
+    }
+
+    fun deleteDraft(draft: PdfDraft) {
+        draft.file.parentFile?.deleteRecursively()
     }
 
     fun open(ctx: Context, uri: Uri) {
@@ -87,44 +104,51 @@ object PdfMaker {
     fun share(ctx: Context, uri: Uri) {
         val intent = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uri)
             .setType("application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = ClipData.newRawUri("PDF", uri)
         ctx.startActivity(Intent.createChooser(intent, "Share PDF").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    fun shareDraft(ctx: Context, draft: PdfDraft) {
+        val uri = runCatching { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", draft.file) }.getOrNull()
+        if (uri == null) {
+            Toast.makeText(ctx, "Couldn't share the PDF", Toast.LENGTH_SHORT).show()
+            return
+        }
+        share(ctx, uri)
     }
 
     fun cleanName(name: String): String =
         name.trim().removeSuffix(".pdf").replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifEmpty { "FTTools" }.take(100)
 
-    private fun pageBitmap(ctx: Context, uri: Uri, longEdge: Int, jpegQuality: Int): Bitmap {
+    fun encodePage(ctx: Context, uri: Uri, options: PdfOptions): EncodedPage {
         val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val longest = max(info.size.width, info.size.height)
-            if (longest > longEdge) {
-                val scale = longEdge.toDouble() / longest
-                decoder.setTargetSize(max(1, (info.size.width * scale).toInt()), max(1, (info.size.height * scale).toInt()))
+            val target = PdfLayout.targetPixels(info.size.width, info.size.height, options.pageSize, options.margin, options.resolution)
+            if (target.width != info.size.width || target.height != info.size.height) {
+                decoder.setTargetSize(target.width, target.height)
             }
         }
-        val flat = if (decoded.hasAlpha()) {
+        val flat = if (decoded.hasAlpha() || options.grayscale) {
+            val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                if (options.grayscale) colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+            }
             Bitmap.createBitmap(decoded.width, decoded.height, Bitmap.Config.ARGB_8888).also {
                 Canvas(it).apply {
                     drawColor(Color.WHITE)
-                    drawBitmap(decoded, 0f, 0f, null)
+                    drawBitmap(decoded, 0f, 0f, paint)
                 }
                 decoded.recycle()
             }
         } else {
             decoded
         }
-        val jpeg = ByteArrayOutputStream().also { flat.compress(Bitmap.CompressFormat.JPEG, jpegQuality, it) }.toByteArray()
-        flat.recycle()
-        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(jpeg))) { decoder, _, _ ->
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        try {
+            val out = ByteArrayOutputStream(flat.width * flat.height / 4 + 1024)
+            check(flat.compress(Bitmap.CompressFormat.JPEG, options.quality.jpegQuality, out)) { "Couldn't compress an image" }
+            return EncodedPage(out.toByteArray(), flat.width, flat.height)
+        } finally {
+            flat.recycle()
         }
-    }
-
-    private fun pixelBudget(ctx: Context): Long {
-        val info = ActivityManager.MemoryInfo()
-        (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(info)
-        val bytes = minOf(MAX_BUDGET_BYTES, info.totalMem / 6)
-        return bytes / BYTES_PER_PIXEL
     }
 
     private fun saveToDocuments(ctx: Context, file: File, displayName: String): Uri {

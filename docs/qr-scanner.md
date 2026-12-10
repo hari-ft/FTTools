@@ -46,12 +46,15 @@ FTQR never opens a link by itself. It warns when a link:
 
 ## History
 - Every scan is saved on the phone. Scanning the same code again within a minute doesn't add a duplicate.
-- You can search, filter by type, delete a scan (with undo) or clear everything.
+- QR codes you make in Create QR are saved too, marked **Created**, once you share, save or copy them. Typing in the form saves nothing. Sharing, saving or copying the same code again straight after just moves it to the top instead of adding a duplicate.
+- You can search, filter by type or by **Created**, delete an entry (with undo) or clear everything.
+- History from older versions is kept when the app updates (the database moves from version 1 to 2 by adding the `created` column).
 
 ## Create QR
 - Build a QR code for text, a link, Wi-Fi, a contact, a phone number, an email, an SMS or a UPI payment.
 - The preview updates as you type.
 - You can share the image, save it to the gallery (`Pictures/FTQR`) or copy the text it encodes.
+- A code you share, save or copy is added to History, marked **Created**. Tapping it there opens it like a scan.
 
 ## Permissions
 

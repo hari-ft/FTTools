@@ -11,6 +11,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Rect
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
@@ -66,6 +68,15 @@ data class ImageResult(
     val afterDims: Dims?,
     val afterBytes: Long,
     val plan: ProcessPlan,
+    val note: String?,
+)
+
+data class OutputPreview(
+    val image: Bitmap,
+    val dims: Dims?,
+    val bytes: Long,
+    val formatLabel: String,
+    val sizeIsEstimate: Boolean,
     val note: String?,
 )
 
@@ -157,6 +168,35 @@ object ImageTools {
         }
     }
 
+    fun preview(ctx: Context, details: ImageDetails, options: ResizeOptions, displayLongest: Int = 1280): OutputPreview {
+        val plan = ImageMath.plan(details.mime, options)
+        if (plan != ProcessPlan.ReEncode) {
+            val original = openInput(ctx, details.uri).use { it.readBytes() }
+            val kept = if (plan == ProcessPlan.Copy) original else runCatching { JpegStrip.strip(original) }.getOrNull()
+            if (kept != null) {
+                return OutputPreview(
+                    image = decodeForDisplay(ctx, details.uri, displayLongest),
+                    dims = details.dims,
+                    bytes = kept.size.toLong(),
+                    formatLabel = if (plan == ProcessPlan.Copy) details.formatLabel else EncodedFormat.Jpeg.label,
+                    sizeIsEstimate = plan == ProcessPlan.LosslessStrip &&
+                        details.orientation != ExifInterface.ORIENTATION_NORMAL &&
+                        details.orientation != ExifInterface.ORIENTATION_UNDEFINED,
+                    note = if (plan == ProcessPlan.Copy) "Copied unchanged" else "Lossless clean, pixels untouched",
+                )
+            }
+        }
+        val rendered = render(ctx, details, options, displayLongest)
+        return OutputPreview(
+            image = rendered.display!!,
+            dims = rendered.dims,
+            bytes = rendered.bytes.size.toLong(),
+            formatLabel = rendered.format.label,
+            sizeIsEstimate = !options.removeDetails && rendered.format == EncodedFormat.Jpeg,
+            note = rendered.note,
+        )
+    }
+
     fun share(ctx: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
         val intent = if (uris.size == 1) {
@@ -189,14 +229,30 @@ object ImageTools {
         return Outcome(EncodedFormat.Jpeg.mime, extensionOf(details.name, EncodedFormat.Jpeg.mime), details.dims, ProcessPlan.LosslessStrip, "Lossless clean, pixels untouched")
     }
 
+    private class Rendered(val bytes: ByteArray, val format: EncodedFormat, val dims: Dims, val note: String?, val display: Bitmap?)
+
     private fun reEncode(ctx: Context, details: ImageDetails, options: ResizeOptions, tmp: File): Outcome {
+        val rendered = render(ctx, details, options, null)
+        tmp.writeBytes(rendered.bytes)
+        if (!options.removeDetails && rendered.format == EncodedFormat.Jpeg) copyExif(ctx, details, tmp)
+        return Outcome(rendered.format.mime, rendered.format.extension, rendered.dims, ProcessPlan.ReEncode, rendered.note)
+    }
+
+    private fun render(ctx: Context, details: ImageDetails, options: ResizeOptions, displayLongest: Int?): Rendered {
         val format = ImageMath.resolveFormat(options.format, details.mime)
-        var bitmap = decode(ctx, details, options)
+        val src = details.dims
+        val frame = src?.let { ImageMath.capPixels(ImageMath.targetDims(it, options), MAX_DECODE_PIXELS) }
+        val framing = if (src != null && frame != null && ImageMath.framed(src, options)) src to frame else null
+        val wanted = framing?.let { (from, to) -> ImageMath.capPixels(ImageMath.decodeDims(from, to, options.fit), MAX_DECODE_PIXELS) } ?: frame
+        var bitmap = decode(ctx, details, wanted)
+        if (framing != null) bitmap = frameBitmap(bitmap, framing.second, options, format)
         if (format == EncodedFormat.Jpeg && bitmap.hasAlpha()) bitmap = flattenOnWhite(bitmap)
         var note: String? = null
         val bytes: ByteArray
-        if (options.mode == SizeMode.TargetSize && options.targetKb != null) {
-            val target = options.targetKb * 1024L
+        val limitKb = ImageMath.sizeLimitKb(options)
+        val mayShrink = options.mode == SizeMode.TargetSize
+        if (limitKb != null) {
+            val target = limitKb * 1024L
             var best: ByteArray? = null
             var pass = 0
             while (true) {
@@ -222,49 +278,83 @@ object ImageTools {
                     best = found
                     break
                 }
+                if (!mayShrink) {
+                    note = if (format.lossy) "Couldn't get under $limitKb KB at this size; lowest quality used" else "PNG can't be made smaller than this at this size; choose JPEG or WebP to reach $limitKb KB"
+                    break
+                }
                 pass++
                 val factor = ImageMath.shrinkFactor(best!!.size.toLong(), target)
                 val next = ImageMath.scaled(Dims(current.width, current.height), factor)
                 if (pass >= MAX_TARGET_PASSES || next.longest < 32) {
-                    note = "Couldn't get under ${options.targetKb} KB; this is the smallest it went"
+                    note = "Couldn't get under $limitKb KB; this is the smallest it went"
                     break
                 }
                 bitmap = Bitmap.createScaledBitmap(current, next.width, next.height, true)
                 if (bitmap !== current) current.recycle()
             }
-            bytes = best
-            if (pass > 0 && note == null) note = "Scaled down to reach ${options.targetKb} KB"
+            bytes = best ?: encode(bitmap, format, ImageMath.MIN_SEARCH_QUALITY)
+            if (pass > 0 && note == null) note = "Scaled down to reach $limitKb KB"
         } else {
             bytes = encode(bitmap, format, options.quality)
         }
         val outDims = Dims(bitmap.width, bitmap.height)
+        val display = displayLongest?.let { displayCopy(bitmap, it) }
         bitmap.recycle()
-        tmp.writeBytes(bytes)
-        if (!options.removeDetails) {
-            if (format == EncodedFormat.Jpeg) {
-                copyExif(ctx, details, tmp)
-            } else {
-                note = listOfNotNull(note, "Photo details are only kept for JPEG output").joinToString(". ")
-            }
+        if (!options.removeDetails && format != EncodedFormat.Jpeg) {
+            note = listOfNotNull(note, "Photo details are only kept for JPEG output").joinToString(". ")
         }
-        return Outcome(format.mime, format.extension, outDims, ProcessPlan.ReEncode, note)
+        return Rendered(bytes, format, outDims, note, display)
     }
 
-    private fun decode(ctx: Context, details: ImageDetails, options: ResizeOptions): Bitmap {
+    private fun decode(ctx: Context, details: ImageDetails, wanted: Dims?): Bitmap {
         val src = details.dims
-        val wanted = src?.let { ImageMath.capPixels(ImageMath.targetDims(it, options), MAX_DECODE_PIXELS) }
-        val source = ImageDecoder.createSource(ctx.contentResolver, readableUri(ctx, details.uri))
+        val source = ImageDecoder.createSource(ctx.contentResolver, details.uri)
         return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             val actual = Dims(info.size.width, info.size.height)
             val target = when {
                 wanted == null -> ImageMath.capPixels(actual, MAX_DECODE_PIXELS)
-                src != actual && src.width == actual.height && src.height == actual.width -> Dims(wanted.height, wanted.width)
+                src != null && src != actual && src.width == actual.height && src.height == actual.width -> Dims(wanted.height, wanted.width)
                 else -> wanted
             }
             if (target != actual) decoder.setTargetSize(target.width, target.height)
         }
     }
+
+    private fun frameBitmap(bitmap: Bitmap, frame: Dims, options: ResizeOptions, format: EncodedFormat): Bitmap {
+        val out = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)
+        val place = ImageMath.placement(Dims(bitmap.width, bitmap.height), frame, options.fit, options.align)
+        Canvas(out).apply {
+            if (options.fit == FitMode.Pad) {
+                when (ImageMath.padColorFor(options.padColor, format)) {
+                    PadColor.White -> drawColor(Color.WHITE)
+                    PadColor.Black -> drawColor(Color.BLACK)
+                    PadColor.Transparent -> Unit
+                }
+            }
+            drawBitmap(bitmap, place.source.toRect(), place.destination.toRect(), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        bitmap.recycle()
+        return out
+    }
+
+    private fun PixelRect.toRect(): Rect = Rect(left, top, right, bottom)
+
+    private fun displayCopy(bitmap: Bitmap, longest: Int): Bitmap {
+        val size = ImageMath.longestSide(Dims(bitmap.width, bitmap.height), longest)
+        return if (size.width == bitmap.width && size.height == bitmap.height) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            Bitmap.createScaledBitmap(bitmap, size.width, size.height, true)
+        }
+    }
+
+    private fun decodeForDisplay(ctx: Context, uri: Uri, longest: Int): Bitmap =
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val size = ImageMath.longestSide(Dims(info.size.width, info.size.height), longest)
+            if (size.width != info.size.width || size.height != info.size.height) decoder.setTargetSize(size.width, size.height)
+        }
 
     private fun flattenOnWhite(bitmap: Bitmap): Bitmap {
         val flat = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
@@ -325,7 +415,7 @@ object ImageTools {
     }
 
     private fun readableUri(ctx: Context, uri: Uri): Uri =
-        if (uri.authority == MediaStore.AUTHORITY && canReadLocation(ctx)) {
+        if (uri.authority == MediaStore.AUTHORITY && uri.pathSegments.none { it.startsWith("picker") } && canReadLocation(ctx)) {
             runCatching { MediaStore.setRequireOriginal(uri) }.getOrDefault(uri)
         } else {
             uri

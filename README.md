@@ -15,7 +15,7 @@ Open a tool from the FTTools home screen. Each tool's help page covers how to us
 | Tool | What it does |
 |---|---|
 | [Private DNS](docs/private-dns.md) | Switch between saved Private DNS providers, or turn Private DNS off, with one slider per provider; reorder, add and edit providers |
-| [Screen timeout](docs/screen-timeout.md) | Set the screen timeout from the phone's own list or custom times, and [keep the screen awake](docs/keep-awake.md) for 30 min, 1 h, 2 h or no limit from the tool or a Quick Settings tile |
+| [Screen timeout](docs/screen-timeout.md) | Set the screen timeout from the phone's own list or custom times, and [keep the screen awake](docs/keep-awake.md) for 30 min, 1 h, 2 h or no limit from the tool or a Quick Settings tile you can remove |
 
 ### WhatsApp
 
@@ -23,16 +23,16 @@ Open a tool from the FTTools home screen. Each tool's help page covers how to us
 |---|---|
 | [WhatsApp Chat](docs/whatsapp-chat.md) | Open a chat with any number without saving it; the history shows contact names and can save a number to contacts |
 | [Status saver](docs/status-saver.md) | Browse statuses you've viewed, with swipe and pinch-to-zoom; save, repost, share, or split long videos |
-| [Notification history](docs/notification-history.md) | Record notifications from the apps you choose: full messages as WhatsApp-style chats, messages deleted for everyone, and images when the notification carries them |
+| [Notification history](docs/notification-history.md) | Record notifications from the apps you choose: full messages as WhatsApp-style chats, messages deleted for everyone, and images when the notification carries them; one switch turns it all off |
 
 ### Photos, videos and documents
 
 | Tool | What it does |
 |---|---|
-| [QR scanner](docs/qr-scanner.md) | Scan QR codes and barcodes with safe actions for links, UPI, Wi-Fi and contacts; history and Create QR |
-| [Image resize](docs/image-resize.md) | Resize photos by percentage, width and height, longest side or file size, and remove location and camera details |
-| [Images to PDF](docs/images-to-pdf.md) | Combine photos into a PDF with page size, margin and quality choices |
-| [Video splitter](docs/video-splitter.md) | Cut a video into pieces short enough for WhatsApp status (90 s) or Instagram stories (60 s), in original quality |
+| [QR scanner](docs/qr-scanner.md) | Scan QR codes and barcodes with safe actions for links, UPI, Wi-Fi and contacts; history of scanned and created codes, and Create QR |
+| [Image resize](docs/image-resize.md) | Resize photos by percentage, width and height (keep, preset or free aspect ratio, crop or fit with drag-to-align), longest side or file size, with an output preview; remove location and camera details |
+| [Images to PDF](docs/images-to-pdf.md) | Combine photos into a PDF with page size, margin, quality, resolution and grayscale choices, an estimated size and a page preview |
+| [Video splitter](docs/video-splitter.md) | Cut a video into pieces short enough for WhatsApp status (90 s) or Instagram stories (60 s), in original quality, or separate its sound and picture; play, share and save each part, with optional history |
 
 ### Phone information
 
@@ -41,6 +41,9 @@ Open a tool from the FTTools home screen. Each tool's help page covers how to us
 | [Screen time](docs/screen-time.md) | Track app usage, opens and time of day, with daily and hourly reports and months of history |
 | [App manager](docs/app-manager.md) | Every app's version, install date, source, storage, permissions and debug flag; open it, jump to its settings, clear cache, disable or uninstall |
 | [Battery health](docs/battery-health.md) | Health, temperature, charging current, charge cycles and estimated capacity, updated live |
+| [Device info](docs/device-info.md) | Model, Android version and security patch, RAM, storage, CPU, screen and identifiers, plus tests for dead pixels, touch, speakers, microphone, vibration and sensors |
+| [Storage cleanup](docs/storage-cleanup.md) | Find the largest files and duplicate or similar photos across the phone, review them and delete; photos and videos go to the 30-day trash |
+| [Call recordings](docs/call-recordings.md) | The phone's call recordings matched to the call log and grouped by contact, with search, a built-in player and sharing, plus a [monthly archive](docs/call-recording-archive.md) |
 
 ## Permissions
 
@@ -54,8 +57,12 @@ FTTools only asks for a permission when you open the tool that needs it.
 | Notification access | Notification history | A switch in Settings; the tool opens it |
 | Folder access to WhatsApp statuses | Status saver | Android's folder picker, once |
 | Camera | QR scanner (optional; gallery scanning works without it) | Popup |
-| Contacts | WhatsApp Chat names (optional) | Popup |
+| Contacts | WhatsApp Chat and Call recordings names (optional) | Popup |
+| Call log | Call recordings | Popup |
+| Notifications | Call recordings monthly archive upload reminder | Popup |
 | Photo location | Image resize, to show which photos contain a location | Popup |
+| Microphone | Device info microphone test | Popup |
+| All files access | Storage cleanup, Call recordings | A switch in Settings; the tool opens it |
 | Unrestricted battery, Auto-start (vivo) | Screen time background saving | Screen time › Settings › Permissions |
 | See installed apps, uninstall request, start after reboot | App manager, Screen time | Granted at install |
 
@@ -65,7 +72,8 @@ Nothing needs the computer grant except Private DNS.
 
 - Everything stays on the phone. FTTools doesn't use the internet.
 - Screen time history and settings are included in the phone's encrypted Google backup, so they survive a reinstall or a new phone.
-- Notification history (database, settings and saved images) and the screen time app log are **excluded** from backups and phone-to-phone transfer, because notifications can contain OTPs and private messages.
+- Call recordings are only read and played on the phone. The monthly archive zips and moves them inside the phone's `Recordings/Record/Call` folder; uploading happens only when you tap **Upload** and pick the OneDrive app.
+- Notification history (database, settings and saved images), split and separated video parts and the screen time app log are **excluded** from backups and phone-to-phone transfer, because notifications can contain OTPs and private messages.
 
 ## Setup
 
@@ -90,7 +98,7 @@ Each APK is copied into a `build` folder at the project root. Each folder keeps 
 ./gradlew testDebugUnitTest
 ```
 
-Unit tests cover the logic that runs without a phone: the QR parsers and link safety checks, the screen time usage engine, video splitting plans, notification parsing and de-duplication, battery value normalising, image size maths and JPEG metadata stripping, and PDF page layout.
+Unit tests cover the logic that runs without a phone: the QR parsers and link safety checks, the screen time usage engine, video splitting plans, notification parsing and de-duplication, battery value normalising, image size maths and JPEG metadata stripping, PDF page layout, and call recording name parsing and matching.
 
 ### Versioning
 
@@ -207,15 +215,19 @@ app/src/main/java/com/pdns/switcher/
 ├── WhatsAppChat.kt          WhatsApp Chat: number handling, opening WhatsApp, history, contacts
 ├── StatusSaver.kt           Status saver: folder access, listing, thumbnails, saving, sharing
 ├── StatusSaverScreen.kt     Status saver: grid, selection, swipe and zoom preview
-├── VideoSplitter.kt         Video splitter: plans the pieces, cuts or re-encodes, saves to the gallery
+├── VideoSplitter.kt         Video splitter: plans the pieces, cuts or re-encodes, separates audio and video, saves to the gallery
 ├── VideoSplitterScreen.kt   Video splitter: tool screen, piece length, progress and sharing
+├── SplitHistory.kt          Video splitter: kept results, play, share, save, history settings
 ├── apps/                    App manager
 ├── battery/                 Battery health
+├── callrec/                 Call recordings: folder listing, call log matching, contact list, player, monthly archive
+├── device/                  Device info and hardware tests
 ├── images/                  Image resize and privacy clean
 ├── notifications/           Notification history: listener service, database, media, screens
 ├── pdf/                     Images to PDF
 ├── qr/                      QR scanner, copied from the FTQR project
-└── screentime/              Screen time, copied from the FT-Tracker project
+├── screentime/              Screen time, copied from the FT-Tracker project
+└── storage/                 Storage cleanup: scan, large files, duplicate photos, delete
 app/src/test/java/com/pdns/switcher/   Unit tests, by tool
 docs/                                  One help page per tool
 ```

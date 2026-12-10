@@ -1,8 +1,10 @@
 package com.pdns.switcher.images
 
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -35,14 +37,60 @@ enum class EncodedFormat(val label: String, val mime: String, val extension: Str
 
 enum class ProcessPlan { Copy, LosslessStrip, ReEncode }
 
+enum class AspectChoice(val label: String) {
+    Original("Keep original"),
+    Custom("Custom size"),
+}
+
+enum class FitMode(val label: String) {
+    Crop("Crop to fill"),
+    Pad("Fit inside"),
+    Stretch("Stretch"),
+}
+
+enum class PadColor(val label: String) {
+    White("White"),
+    Black("Black"),
+    Transparent("Transparent"),
+}
+
+data class Ratio(val width: Int, val height: Int) {
+    val dims: Dims get() = Dims(width.coerceIn(1, MAX_PART), height.coerceIn(1, MAX_PART))
+    val label: String get() = "${dims.width}:${dims.height}"
+
+    companion object {
+        const val MAX_PART = 1000
+    }
+}
+
+data class Align(val x: Float = 0.5f, val y: Float = 0.5f) {
+    companion object {
+        val Center = Align()
+    }
+}
+
+data class PixelRect(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
+}
+
+data class Placement(val source: PixelRect, val destination: PixelRect)
+
+data class FrameRect(val left: Float, val top: Float, val width: Float, val height: Float)
+
 data class ResizeOptions(
     val mode: SizeMode = SizeMode.Keep,
     val percent: Int = 50,
     val width: Int? = null,
     val height: Int? = null,
-    val lockAspect: Boolean = true,
+    val aspect: AspectChoice = AspectChoice.Original,
+    val ratio: Ratio = Ratio(1, 1),
+    val fit: FitMode = FitMode.Crop,
+    val align: Align = Align.Center,
+    val padColor: PadColor = PadColor.White,
     val longest: Int = 2048,
     val targetKb: Int? = 500,
+    val maxKb: Int? = null,
     val format: OutputFormat = OutputFormat.Same,
     val quality: Int = 90,
     val removeDetails: Boolean = true,
@@ -50,6 +98,7 @@ data class ResizeOptions(
 
 object ImageMath {
     val LONGEST_PRESETS = listOf(4096, 2048, 1600, 1280, 1080, 720)
+    val RATIO_PRESETS = listOf(Ratio(1, 1), Ratio(4, 5), Ratio(4, 3), Ratio(3, 2), Ratio(16, 9), Ratio(9, 16))
     const val MIN_SEARCH_QUALITY = 20
     const val MAX_SIDE = 20_000
 
@@ -81,18 +130,124 @@ object ImageMath {
         SizeMode.Keep, SizeMode.TargetSize -> src
         SizeMode.Percent -> percent(src, options.percent)
         SizeMode.Longest -> longestSide(src, options.longest)
-        SizeMode.WidthHeight -> {
-            val w = options.width?.coerceIn(1, MAX_SIDE)
-            val h = options.height?.coerceIn(1, MAX_SIDE)
-            when {
+        SizeMode.WidthHeight -> frameDims(src, options)
+    }
+
+    fun frameDims(src: Dims, options: ResizeOptions): Dims {
+        val w = options.width?.coerceIn(1, MAX_SIDE)
+        val h = options.height?.coerceIn(1, MAX_SIDE)
+        return when (options.aspect) {
+            AspectChoice.Original -> when {
                 w == null && h == null -> src
-                w == null -> Dims(if (options.lockAspect) widthFor(h!!, src) else src.width, h!!)
-                h == null -> Dims(w, if (options.lockAspect) heightFor(w, src) else src.height)
-                options.lockAspect -> fitInside(src, Dims(w, h))
-                else -> Dims(w, h)
+                w == null -> Dims(widthFor(h!!, src), h)
+                h == null -> Dims(w, heightFor(w, src))
+                else -> fitInside(src, Dims(w, h))
+            }
+            AspectChoice.Custom -> {
+                val ratio = options.ratio.dims
+                when {
+                    w != null && h != null -> Dims(w, h)
+                    w != null -> Dims(w, heightFor(w, ratio))
+                    h != null -> Dims(widthFor(h, ratio), h)
+                    else -> ratioFrame(src, ratio, options.fit)
+                }
             }
         }
     }
+
+    fun ratioFrame(src: Dims, ratio: Dims, fit: FitMode): Dims {
+        val byWidth = src.width.toDouble() / ratio.width
+        val byHeight = src.height.toDouble() / ratio.height
+        val factor = if (fit == FitMode.Pad) max(byWidth, byHeight) else min(byWidth, byHeight)
+        return scaled(ratio, factor)
+    }
+
+    fun needsFraming(src: Dims, frame: Dims): Boolean {
+        val fitted = fitInside(src, frame)
+        return abs(fitted.width - frame.width) > 1 || abs(fitted.height - frame.height) > 1
+    }
+
+    fun framed(src: Dims, options: ResizeOptions): Boolean =
+        options.mode == SizeMode.WidthHeight && options.fit != FitMode.Stretch && needsFraming(src, targetDims(src, options))
+
+    fun decodeDims(src: Dims, frame: Dims, fit: FitMode): Dims {
+        val byWidth = frame.width.toDouble() / src.width
+        val byHeight = frame.height.toDouble() / src.height
+        return when (fit) {
+            FitMode.Stretch -> frame
+            FitMode.Crop -> scaled(src, max(byWidth, byHeight))
+            FitMode.Pad -> scaled(src, min(byWidth, byHeight))
+        }
+    }
+
+    fun placement(image: Dims, frame: Dims, fit: FitMode, align: Align): Placement {
+        val full = PixelRect(0, 0, image.width, image.height)
+        val canvas = PixelRect(0, 0, frame.width, frame.height)
+        val ax = align.x.coerceIn(0f, 1f).toDouble()
+        val ay = align.y.coerceIn(0f, 1f).toDouble()
+        val byWidth = frame.width.toDouble() / image.width
+        val byHeight = frame.height.toDouble() / image.height
+        return when (fit) {
+            FitMode.Stretch -> Placement(full, canvas)
+            FitMode.Crop -> {
+                val scale = max(byWidth, byHeight)
+                val w = (frame.width / scale).roundToInt().coerceIn(1, image.width)
+                val h = (frame.height / scale).roundToInt().coerceIn(1, image.height)
+                val left = ((image.width - w) * ax).roundToInt()
+                val top = ((image.height - h) * ay).roundToInt()
+                Placement(PixelRect(left, top, left + w, top + h), canvas)
+            }
+            FitMode.Pad -> {
+                val scale = min(byWidth, byHeight)
+                val w = (image.width * scale).roundToInt().coerceIn(1, frame.width)
+                val h = (image.height * scale).roundToInt().coerceIn(1, frame.height)
+                val left = ((frame.width - w) * ax).roundToInt()
+                val top = ((frame.height - h) * ay).roundToInt()
+                Placement(full, PixelRect(left, top, left + w, top + h))
+            }
+        }
+    }
+
+    fun imageFrame(image: Dims, frameWidth: Float, frameHeight: Float, fit: FitMode, align: Align): FrameRect {
+        if (fit == FitMode.Stretch) return FrameRect(0f, 0f, frameWidth, frameHeight)
+        val byWidth = frameWidth / image.width
+        val byHeight = frameHeight / image.height
+        val scale = if (fit == FitMode.Crop) max(byWidth, byHeight) else min(byWidth, byHeight)
+        val w = image.width * scale
+        val h = image.height * scale
+        return FrameRect(
+            (frameWidth - w) * align.x.coerceIn(0f, 1f),
+            (frameHeight - h) * align.y.coerceIn(0f, 1f),
+            w,
+            h,
+        )
+    }
+
+    fun nudge(fraction: Float, dragPx: Float, slackPx: Float): Float =
+        if (abs(slackPx) < 0.5f) fraction.coerceIn(0f, 1f) else (fraction + dragPx / slackPx).coerceIn(0f, 1f)
+
+    fun padColorFor(choice: PadColor, format: EncodedFormat): PadColor =
+        if (choice == PadColor.Transparent && format == EncodedFormat.Jpeg) PadColor.White else choice
+
+    fun ratioLabel(dims: Dims): String {
+        val divisor = gcd(dims.width, dims.height).coerceAtLeast(1)
+        val w = dims.width / divisor
+        val h = dims.height / divisor
+        return if (w <= 50 && h <= 50) "$w:$h"
+        else String.format(Locale.ROOT, "%.2f:1", dims.width.toDouble() / dims.height)
+    }
+
+    fun reduced(dims: Dims): Dims {
+        val divisor = gcd(dims.width, dims.height).coerceAtLeast(1)
+        return Dims(dims.width / divisor, dims.height / divisor)
+    }
+
+    fun matchingPreset(dims: Dims): Ratio? = RATIO_PRESETS.firstOrNull { reduced(it.dims) == reduced(dims) }
+
+    fun sizeLimitKb(options: ResizeOptions): Int? =
+        if (options.mode == SizeMode.TargetSize) options.targetKb else options.maxKb
+
+    private tailrec fun gcd(a: Int, b: Int): Int = if (b == 0) abs(a) else gcd(b, a % b)
 
     fun resolveFormat(choice: OutputFormat, sourceMime: String?): EncodedFormat = when (choice) {
         OutputFormat.Jpeg -> EncodedFormat.Jpeg
@@ -106,7 +261,7 @@ object ImageMath {
     }
 
     fun plan(sourceMime: String?, options: ResizeOptions): ProcessPlan {
-        val untouched = options.mode == SizeMode.Keep && options.format == OutputFormat.Same
+        val untouched = options.mode == SizeMode.Keep && options.format == OutputFormat.Same && options.maxKb == null
         return when {
             untouched && !options.removeDetails -> ProcessPlan.Copy
             untouched && isJpeg(sourceMime) -> ProcessPlan.LosslessStrip

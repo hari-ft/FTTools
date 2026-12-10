@@ -89,7 +89,10 @@ private fun QrNavigation(onExit: () -> Unit) {
                 onBack = { pop(Route.History) },
                 onOpen = { id -> if (backStack.last() == Route.History) push(Route.Result(id)) },
             )
-            Route.Generator -> GeneratorScreen(onBack = { pop(Route.Generator) })
+            Route.Generator -> GeneratorScreen(
+                onBack = { pop(Route.Generator) },
+                onCreated = { payload -> scope.launch { repository.recordCreated(payload) } },
+            )
             is Route.Result -> ResultScreen(
                 scanId = route.scanId,
                 repository = repository,

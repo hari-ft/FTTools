@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import androidx.room.withTransaction
 import kotlinx.coroutines.sync.Mutex
@@ -33,6 +34,7 @@ object NotificationHistoryStore {
     const val PREFS_NAME = "notification_history"
     const val KEY_RETENTION = "retention_days"
     const val KEY_RECORDED = "recorded_apps"
+    const val KEY_ENABLED = "history_enabled"
     private const val KEY_LAST_PRUNE = "last_prune_at"
     private val PRUNE_INTERVAL_MS = TimeUnit.HOURS.toMillis(6)
 
@@ -48,10 +50,21 @@ object NotificationHistoryStore {
         prefs(context).edit().putInt(KEY_RETENTION, retention.days).remove(KEY_LAST_PRUNE).apply()
     }
 
+    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        if (enabled && hasAccess(context)) {
+            runCatching {
+                NotificationListenerService.requestRebind(ComponentName(context, NotificationLogService::class.java))
+            }
+        }
+    }
+
     fun recorded(context: Context): Set<String> = prefs(context).getStringSet(KEY_RECORDED, emptySet()).orEmpty().toSet()
 
     fun isRecorded(context: Context, packageName: String): Boolean =
-        prefs(context).getStringSet(KEY_RECORDED, null)?.contains(packageName) == true
+        isEnabled(context) && prefs(context).getStringSet(KEY_RECORDED, null)?.contains(packageName) == true
 
     fun setRecorded(context: Context, packageName: String, record: Boolean) {
         val current = recorded(context)

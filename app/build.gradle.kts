@@ -12,7 +12,7 @@ val releaseKeyProps = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
-val appVersion = "1.4.2"
+val appVersion = "1.5.2"
 val appVersionCode = appVersion.split('.').map(String::toInt).let { (major, minor, patch) ->
     require(major in 1..99 && minor in 1..9 && patch in 1..9) { "Version must be x.y.z with major 1-99, minor 1-9, patch 1-9" }
     major * 100 + minor * 10 + patch
