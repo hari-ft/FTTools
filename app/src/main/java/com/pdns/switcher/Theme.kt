@@ -33,9 +33,12 @@ enum class ToolAccent(val start: Color, val end: Color) {
     Chat(Color(0xFF84CC16), Color(0xFF16A34A)),
     Notifications(Color(0xFFE11D48), Color(0xFF9333EA)),
     Pdf(Color(0xFFF87171), Color(0xFFB91C1C)),
+    CallRecordings(Color(0xFF34D399), Color(0xFF0891B2)),
     ImageClean(Color(0xFF22D3EE), Color(0xFF2563EB)),
     Battery(Color(0xFF22C55E), Color(0xFFCA8A04)),
     AppManager(Color(0xFF64748B), Color(0xFF0EA5E9)),
+    DeviceInfo(Color(0xFF6366F1), Color(0xFF06B6D4)),
+    StorageCleanup(Color(0xFFF97316), Color(0xFFDB2777)),
     ;
 
     val brush get() = Brush.linearGradient(listOf(start, end))

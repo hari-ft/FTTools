@@ -1,6 +1,8 @@
 package com.pdns.switcher.notifications
 
 import android.app.Notification
+import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
@@ -22,15 +24,27 @@ import java.util.concurrent.ConcurrentHashMap
 class NotificationLogService : NotificationListenerService() {
     private var scope = newScope()
     private val labels = ConcurrentHashMap<String, String>()
+    private val enabledListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == NotificationHistoryStore.KEY_ENABLED && !NotificationHistoryStore.isEnabled(this)) stopListening()
+    }
 
     private fun newScope() = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        if (!NotificationHistoryStore.isEnabled(this)) {
+            stopListening()
+            return
+        }
         if (!scope.isActiveScope()) scope = newScope()
+        historyPrefs().registerOnSharedPreferenceChangeListener(enabledListener)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        if (!NotificationHistoryStore.isEnabled(this)) {
+            stopListening()
+            return
+        }
         val notification = sbn ?: return
         if (!shouldRecord(notification)) return
         if (!scope.isActiveScope()) scope = newScope()
@@ -51,13 +65,22 @@ class NotificationLogService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        historyPrefs().unregisterOnSharedPreferenceChangeListener(enabledListener)
         scope.cancel()
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
+        historyPrefs().unregisterOnSharedPreferenceChangeListener(enabledListener)
         scope.cancel()
         super.onDestroy()
+    }
+
+    private fun historyPrefs(): SharedPreferences =
+        applicationContext.getSharedPreferences(NotificationHistoryStore.PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun stopListening() {
+        runCatching { requestUnbind() }
     }
 
     private fun CoroutineScope.isActiveScope(): Boolean = isActive

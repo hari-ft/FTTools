@@ -27,13 +27,23 @@ sealed interface ResizeRun {
     data class Done(val saved: List<Uri>, val failed: Int) : ResizeRun
 }
 
+sealed interface PreviewState {
+    data object Hidden : PreviewState
+    data class Loading(val index: Int, val count: Int, val name: String) : PreviewState
+    data class Ready(val index: Int, val count: Int, val name: String, val output: OutputPreview) : PreviewState
+    data class Failed(val index: Int, val count: Int, val name: String, val message: String) : PreviewState
+}
+
 class ImageResizeViewModel(app: Application) : AndroidViewModel(app) {
     var items by mutableStateOf(listOf<ImageItem>())
         private set
     var options by mutableStateOf(ResizeOptions())
     var run by mutableStateOf<ResizeRun>(ResizeRun.Idle)
         private set
+    var preview by mutableStateOf<PreviewState>(PreviewState.Hidden)
+        private set
     private var job: Job? = null
+    private var previewJob: Job? = null
 
     val working: Boolean get() = run is ResizeRun.Working
 
@@ -97,6 +107,37 @@ class ImageResizeViewModel(app: Application) : AndroidViewModel(app) {
             }
             run = ResizeRun.Done(saved, failed)
         }
+    }
+
+    fun showPreview(index: Int = 0) {
+        val ready = items.mapNotNull { it.details }
+        if (ready.isEmpty()) return
+        val at = index.coerceIn(0, ready.lastIndex)
+        val details = ready[at]
+        val opts = options
+        previewJob?.cancel()
+        preview = PreviewState.Loading(at, ready.size, details.name)
+        previewJob = viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                try {
+                    Result.success(ImageTools.preview(getApplication(), details, opts))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
+                }
+            }
+            preview = outcome.fold(
+                onSuccess = { PreviewState.Ready(at, ready.size, details.name, it) },
+                onFailure = { PreviewState.Failed(at, ready.size, details.name, it.message ?: it.javaClass.simpleName) },
+            )
+        }
+    }
+
+    fun closePreview() {
+        previewJob?.cancel()
+        previewJob = null
+        preview = PreviewState.Hidden
     }
 
     fun cancel() {

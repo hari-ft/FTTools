@@ -133,7 +133,7 @@ private val wifiSecurityOptions = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GeneratorScreen(onBack: () -> Unit) {
+fun GeneratorScreen(onBack: () -> Unit, onCreated: (String) -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -283,6 +283,7 @@ fun GeneratorScreen(onBack: () -> Unit) {
         scope.launch {
             val bitmap = renderExport(target)
             val uri = bitmap?.let { ImageExport.saveToGallery(context, it) }
+            if (uri != null) onCreated(target.payload)
             showMessage(if (uri != null) "Saved to Pictures/FTQR" else "Couldn't save the image")
         }
     }
@@ -619,6 +620,8 @@ fun GeneratorScreen(onBack: () -> Unit) {
                             val bitmap = renderExport(target)
                             if (bitmap == null || !ImageExport.shareImage(context, bitmap)) {
                                 showMessage("Couldn't share the image")
+                            } else {
+                                onCreated(target.payload)
                             }
                         }
                     },
@@ -672,6 +675,7 @@ fun GeneratorScreen(onBack: () -> Unit) {
                                     }
                                 }
                                 clipboard.setPrimaryClip(clip)
+                                onCreated(target.payload)
                                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                                     showMessage("Copied to clipboard")
                                 }

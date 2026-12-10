@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -72,15 +73,18 @@ import kotlinx.coroutines.launch
 fun HistoryScreen(repository: ScanRepository, onBack: () -> Unit, onOpen: (Long) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var kindFilter by rememberSaveable { mutableStateOf("") }
+    var createdOnly by rememberSaveable { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     val scansFlow = remember(repository) {
-        snapshotFlow { query.trim() to kindFilter }
+        snapshotFlow { Triple(query.trim(), kindFilter, createdOnly) }
             .distinctUntilChanged()
-            .flatMapLatest { (q, k) -> repository.observe(q, k) }
+            .flatMapLatest { (q, k, c) -> repository.observe(q, k, c) }
     }
     val scans by scansFlow.collectAsStateWithLifecycle<List<ScanEntity>?>(initialValue = null)
     val kinds by remember(repository) { repository.observeKinds() }
         .collectAsStateWithLifecycle<List<String>?>(initialValue = null)
+    val hasCreated by remember(repository) { repository.observeHasCreated() }
+        .collectAsStateWithLifecycle(initialValue = false)
     val listState = rememberLazyListState()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -89,6 +93,10 @@ fun HistoryScreen(repository: ScanRepository, onBack: () -> Unit, onOpen: (Long)
     LaunchedEffect(kinds, kindFilter) {
         val available = kinds ?: return@LaunchedEffect
         if (kindFilter.isNotEmpty() && kindFilter !in available) kindFilter = ""
+    }
+
+    LaunchedEffect(kinds, hasCreated) {
+        if (kinds != null && !hasCreated) createdOnly = false
     }
 
     fun deleteWithUndo(scan: ScanEntity) {
@@ -143,13 +151,32 @@ fun HistoryScreen(repository: ScanRepository, onBack: () -> Unit, onOpen: (Long)
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
             val sortedKinds = kinds.orEmpty().map(::contentKindOf).distinct().sortedBy { it.ordinal }
-            if (sortedKinds.size > 1 || kindFilter.isNotEmpty()) {
+            if (sortedKinds.size > 1 || kindFilter.isNotEmpty() || hasCreated || createdOnly) {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item {
-                        FilterChip(selected = kindFilter.isEmpty(), onClick = { kindFilter = "" }, label = { Text("All") })
+                        FilterChip(
+                            selected = kindFilter.isEmpty() && !createdOnly,
+                            onClick = {
+                                kindFilter = ""
+                                createdOnly = false
+                            },
+                            label = { Text("All") },
+                        )
+                    }
+                    if (hasCreated || createdOnly) {
+                        item {
+                            FilterChip(
+                                selected = createdOnly,
+                                onClick = { createdOnly = !createdOnly },
+                                label = { Text("Created") },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                            )
+                        }
                     }
                     items(sortedKinds) { kind ->
                         FilterChip(
@@ -165,7 +192,7 @@ fun HistoryScreen(repository: ScanRepository, onBack: () -> Unit, onOpen: (Long)
             if (current == null) {
                 Box(Modifier.fillMaxSize())
             } else if (current.isEmpty()) {
-                EmptyHistory(searching = query.isNotBlank() || kindFilter.isNotEmpty())
+                EmptyHistory(searching = query.isNotBlank() || kindFilter.isNotEmpty() || createdOnly)
             } else {
                 LazyColumn(Modifier.fillMaxSize(), state = listState) {
                     items(current, key = { it.id }) { scan ->
@@ -181,7 +208,7 @@ fun HistoryScreen(repository: ScanRepository, onBack: () -> Unit, onOpen: (Long)
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text("Clear all history?") },
-            text = { Text("This removes every saved scan. It can't be undone.") },
+            text = { Text("This removes every saved scan and created code. It can't be undone.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmClear = false
@@ -202,7 +229,7 @@ private fun HistoryRow(scan: ScanEntity, onOpen: () -> Unit, onDelete: () -> Uni
         headlineContent = { Text(scan.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Text(
-                kind.label + " · " + relativeTime(scan.createdAt),
+                (if (scan.created) "Created · " else "") + kind.label + " · " + relativeTime(scan.createdAt),
                 maxLines = 1,
             )
         },
@@ -231,7 +258,7 @@ private fun EmptyHistory(searching: Boolean) {
                 )
             }
             Text(
-                if (searching) "No matching scans" else "Scans you make will appear here",
+                if (searching) "No matching entries" else "Scans you make and codes you create will appear here",
                 textAlign = TextAlign.Center,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

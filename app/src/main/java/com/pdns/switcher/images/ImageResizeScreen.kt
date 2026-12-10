@@ -22,11 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Event
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -34,7 +33,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -138,20 +136,41 @@ fun ImageResizeScreen(sharedImages: List<android.net.Uri>, onSharedImagesUsed: (
                     if (withLocation > 0) "$withLocation contain${if (withLocation == 1) "s" else ""} location" else "No location found",
                 )
             }
-            item { OptionsCard(options, items.firstNotNullOfOrNull { it.details?.dims }, !working, vm::updateOptions) }
+            item {
+                val first = items.firstOrNull { it.details?.dims != null }
+                OptionsCard(options, first?.details?.dims, first?.uri, items.size, !working, vm::updateOptions)
+            }
+            item {
+                OutlinedButton(
+                    enabled = !working && items.any { it.details != null },
+                    onClick = { vm.showPreview(0) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Rounded.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Preview output")
+                }
+            }
             item { RunControls(run, items.any { it.details != null }, onStart = vm::start, onCancel = vm::cancel, onShare = { ImageTools.share(ctx, it) }) }
             items(items, key = { it.uri.toString() }) { item ->
                 ImageCard(item, enabled = !working, onRemove = { vm.remove(item.uri) })
             }
         }
     }
+    OutputPreviewDialog(vm.preview, onPick = vm::showPreview, onDismiss = vm::closePreview)
 }
 
 @Composable
-private fun OptionsCard(options: ResizeOptions, aspect: Dims?, enabled: Boolean, onChange: ((ResizeOptions) -> ResizeOptions) -> Unit) {
-    var widthText by rememberSaveable { mutableStateOf(options.width?.toString().orEmpty()) }
-    var heightText by rememberSaveable { mutableStateOf(options.height?.toString().orEmpty()) }
+private fun OptionsCard(
+    options: ResizeOptions,
+    source: Dims?,
+    sourceUri: Uri?,
+    imageCount: Int,
+    enabled: Boolean,
+    onChange: ((ResizeOptions) -> ResizeOptions) -> Unit,
+) {
     var targetText by rememberSaveable { mutableStateOf(options.targetKb?.toString().orEmpty()) }
+    var maxText by rememberSaveable { mutableStateOf(options.maxKb?.toString().orEmpty()) }
 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -176,56 +195,7 @@ private fun OptionsCard(options: ResizeOptions, aspect: Dims?, enabled: Boolean,
                         enabled = enabled,
                     )
                 }
-                SizeMode.WidthHeight -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = widthText,
-                        onValueChange = { text ->
-                            widthText = text.filter(Char::isDigit).take(5)
-                            val w = widthText.toIntOrNull()
-                            if (options.lockAspect && w != null && aspect != null) {
-                                val h = ImageMath.heightFor(w, aspect)
-                                heightText = h.toString()
-                                onChange { it.copy(width = w, height = h) }
-                            } else {
-                                onChange { it.copy(width = w) }
-                            }
-                        },
-                        label = { Text("Width") },
-                        singleLine = true,
-                        enabled = enabled,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconToggleButton(
-                        checked = options.lockAspect,
-                        enabled = enabled,
-                        onCheckedChange = { locked -> onChange { it.copy(lockAspect = locked) } },
-                    ) {
-                        Icon(
-                            if (options.lockAspect) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                            contentDescription = if (options.lockAspect) "Aspect ratio locked" else "Aspect ratio unlocked",
-                        )
-                    }
-                    OutlinedTextField(
-                        value = heightText,
-                        onValueChange = { text ->
-                            heightText = text.filter(Char::isDigit).take(5)
-                            val h = heightText.toIntOrNull()
-                            if (options.lockAspect && h != null && aspect != null) {
-                                val w = ImageMath.widthFor(h, aspect)
-                                widthText = w.toString()
-                                onChange { it.copy(width = w, height = h) }
-                            } else {
-                                onChange { it.copy(height = h) }
-                            }
-                        },
-                        label = { Text("Height") },
-                        singleLine = true,
-                        enabled = enabled,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+                SizeMode.WidthHeight -> WidthHeightControls(options, source, sourceUri, imageCount, enabled, onChange)
                 SizeMode.Longest -> OptionDropdown(
                     label = "Longest side",
                     options = ImageMath.LONGEST_PRESETS,
@@ -249,11 +219,19 @@ private fun OptionsCard(options: ResizeOptions, aspect: Dims?, enabled: Boolean,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            if (options.mode == SizeMode.WidthHeight) {
-                Text(
-                    if (options.lockAspect) "Each image fits inside this box, keeping its shape." else "Each image is stretched to exactly this size.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (options.mode != SizeMode.TargetSize) {
+                OutlinedTextField(
+                    value = maxText,
+                    onValueChange = { text ->
+                        maxText = text.filter(Char::isDigit).take(6)
+                        onChange { it.copy(maxKb = maxText.toIntOrNull()?.takeIf { kb -> kb > 0 }) }
+                    },
+                    label = { Text("Max file size (KB), optional") },
+                    singleLine = true,
+                    enabled = enabled,
+                    supportingText = { Text("Lowers quality to stay under it; the pixel size stays as set") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             OptionDropdown(

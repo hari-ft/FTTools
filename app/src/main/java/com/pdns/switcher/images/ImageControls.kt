@@ -35,9 +35,9 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 
 @Composable
-fun UriThumbnail(uri: Uri, modifier: Modifier = Modifier, sizePx: Int = 192) {
+fun rememberUriBitmap(uri: Uri, sizePx: Int): ImageBitmap? {
     val ctx = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(null, uri) {
+    val bitmap by produceState<ImageBitmap?>(null, uri, sizePx) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
@@ -53,6 +53,12 @@ fun UriThumbnail(uri: Uri, modifier: Modifier = Modifier, sizePx: Int = 192) {
             }.getOrNull()
         }
     }
+    return bitmap
+}
+
+@Composable
+fun UriThumbnail(uri: Uri, modifier: Modifier = Modifier, sizePx: Int = 192) {
+    val bitmap = rememberUriBitmap(uri, sizePx)
     Box(modifier.clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
         bitmap?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }

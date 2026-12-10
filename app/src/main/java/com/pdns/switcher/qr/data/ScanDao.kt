@@ -9,14 +9,18 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ScanDao {
     @Query(
-        "SELECT * FROM scans WHERE (:query = '' OR title LIKE '%' || :query || '%' ESCAPE '\\' " +
-            "OR rawValue LIKE '%' || :query || '%' ESCAPE '\\') " +
-            "AND (:kind = '' OR kind = :kind) ORDER BY createdAt DESC"
+        "SELECT * FROM scans WHERE (:query = '' OR title LIKE '%' || :query || '%' ESCAPE '\' " +
+            "OR rawValue LIKE '%' || :query || '%' ESCAPE '\') " +
+            "AND (:kind = '' OR kind = :kind) " +
+            "AND (:createdOnly = 0 OR created = 1) ORDER BY createdAt DESC"
     )
-    fun observe(query: String, kind: String): Flow<List<ScanEntity>>
+    fun observe(query: String, kind: String, createdOnly: Boolean): Flow<List<ScanEntity>>
 
     @Query("SELECT DISTINCT kind FROM scans")
     fun observeKinds(): Flow<List<String>>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM scans WHERE created = 1)")
+    fun observeHasCreated(): Flow<Boolean>
 
     @Query("SELECT * FROM scans WHERE id = :id")
     fun observeById(id: Long): Flow<ScanEntity?>

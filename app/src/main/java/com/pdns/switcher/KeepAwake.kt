@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -110,19 +111,43 @@ object KeepAwake {
         refreshTile(ctx)
     }
 
+    private fun tileComponent(ctx: Context) = ComponentName(ctx, KeepAwakeTileService::class.java)
+
+    fun isTileEnabled(ctx: Context): Boolean =
+        when (ctx.packageManager.getComponentEnabledSetting(tileComponent(ctx))) {
+            PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.COMPONENT_ENABLED_STATE_ENABLED -> true
+            else -> false
+        }
+
+    fun setTileEnabled(ctx: Context, enabled: Boolean) {
+        ctx.packageManager.setComponentEnabledSetting(
+            tileComponent(ctx),
+            if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            PackageManager.DONT_KILL_APP,
+        )
+        if (enabled) {
+            refreshTile(ctx)
+            requestAddTile(ctx)
+        }
+    }
+
     fun refreshTile(ctx: Context) {
-        TileService.requestListeningState(ctx, ComponentName(ctx, KeepAwakeTileService::class.java))
+        if (!isTileEnabled(ctx)) return
+        runCatching { TileService.requestListeningState(ctx, tileComponent(ctx)) }
     }
 
     fun requestAddTile(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (!isTileEnabled(ctx)) return
         val bar = ctx.getSystemService(StatusBarManager::class.java) ?: return
-        bar.requestAddTileService(
-            ComponentName(ctx, KeepAwakeTileService::class.java),
-            "Keep awake",
-            Icon.createWithResource(ctx, R.drawable.ic_tile_keep_awake),
-            ctx.mainExecutor,
-        ) { }
+        runCatching {
+            bar.requestAddTileService(
+                tileComponent(ctx),
+                "Keep awake",
+                Icon.createWithResource(ctx, R.drawable.ic_tile_keep_awake),
+                ctx.mainExecutor,
+            ) { }
+        }
     }
 
     private fun alarms(ctx: Context) = ctx.getSystemService(AlarmManager::class.java)
@@ -171,7 +196,7 @@ class KeepAwakeTileService : TileService() {
         tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = "Keep awake"
         tile.subtitle = if (on) KeepAwake.statusLabel(this).replaceFirstChar { it.uppercase() } else KeepAwake.duration(this).label
-        tile.updateTile()
+        runCatching { tile.updateTile() }
     }
 }
 
@@ -181,11 +206,13 @@ fun KeepAwakeCard(resumeTick: Int, canWrite: Boolean, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     var on by remember { mutableStateOf(KeepAwake.isOn(ctx)) }
     var duration by remember { mutableStateOf(KeepAwake.duration(ctx)) }
+    var tileOn by remember { mutableStateOf(KeepAwake.isTileEnabled(ctx)) }
     val changes by KeepAwake.changes.collectAsState()
     LaunchedEffect(resumeTick, changes) {
         KeepAwake.restoreIfExpired(ctx)
         on = KeepAwake.isOn(ctx)
         duration = KeepAwake.duration(ctx)
+        tileOn = KeepAwake.isTileEnabled(ctx)
         onChanged()
     }
 
@@ -231,13 +258,36 @@ fun KeepAwakeCard(resumeTick: Int, canWrite: Boolean, onChanged: () -> Unit) {
                     )
                 }
             }
-            Text(
-                "Quick Settings: swipe down twice, tap the pencil and drag \"Keep awake\" into your tiles. The tile uses the time chosen here.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                OutlinedButton(onClick = { KeepAwake.requestAddTile(ctx) }) { Text("Add tile to Quick Settings") }
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Quick Settings tile", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (tileOn) "The tile uses the time chosen here" else "Tile removed. Keep awake still works from this card.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = tileOn,
+                    onCheckedChange = { wanted ->
+                        KeepAwake.setTileEnabled(ctx, wanted)
+                        tileOn = KeepAwake.isTileEnabled(ctx)
+                        if (wanted && tileOn && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            Toast.makeText(ctx, "Add \"Keep awake\" from the Quick Settings edit screen", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
+            }
+            if (tileOn) {
+                Text(
+                    "Swipe down twice, tap the pencil and drag \"Keep awake\" into your tiles.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    OutlinedButton(onClick = { KeepAwake.requestAddTile(ctx) }) { Text("Add tile to Quick Settings") }
+                }
             }
         }
     }
